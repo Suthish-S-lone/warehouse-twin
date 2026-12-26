@@ -1,0 +1,21 @@
+# Raw asset source packs & archives (never commit)
+raw-assets/
+*.zip
+*.tar.gz
+
+# Python caches & virtual environments
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node / Frontend build artifacts
+node_modules/
+3d-frontend/node_modules/
+3d-frontend/dist/
+3d-frontend/.vite/
+
+# Environment & OS files
+.env
+.DS_Store
+Thumbs.db

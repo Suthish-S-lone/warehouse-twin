@@ -1,0 +1,223 @@
+{
+  "models": {
+    "rack.glb": {
+      "publicPath": "/models/rack.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\rack.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/rack_large_empty_a01.glb",
+      "assetName": "rack_large_empty_a01",
+      "description": "Industrial pallet rack / warehouse shelving",
+      "sourceSizeBytes": 793196,
+      "sourceTriangles": 44104,
+      "sourceDrawCalls": 3,
+      "bounds": {
+        "min": [
+          -1.9999884366989136,
+          -0.0001029300144712586,
+          -1.0333509679483415
+        ],
+        "max": [
+          1.9999887943267822,
+          3.0101036357334654,
+          1.0333507295297624
+        ]
+      },
+      "sizeBytes": 464224,
+      "sizeMB": 0.4427,
+      "triangles": 1124,
+      "vertices": 442,
+      "drawCalls": 3,
+      "triangleBudget": 1500
+    },
+    "pallet.glb": {
+      "publicPath": "/models/pallet.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\pallet.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/pallet_a01.glb",
+      "assetName": "pallet_a01",
+      "description": "Wooden Euro / warehouse pallet",
+      "sourceSizeBytes": 248648,
+      "sourceTriangles": 2052,
+      "sourceDrawCalls": 1,
+      "bounds": {
+        "min": [
+          -0.6021009087562561,
+          2.5066637905912792e-05,
+          -0.40017559101821176
+        ],
+        "max": [
+          0.6021009087562561,
+          0.20862059006699674,
+          0.40017559101821176
+        ]
+      },
+      "sizeBytes": 245208,
+      "sizeMB": 0.2338,
+      "triangles": 306,
+      "vertices": 363,
+      "drawCalls": 1,
+      "triangleBudget": 400
+    },
+    "box_a.glb": {
+      "publicPath": "/models/box_a.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\box_a.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/box_cardboard_a01.glb",
+      "assetName": "box_cardboard_a01",
+      "description": "Cardboard shipping box A",
+      "sourceSizeBytes": 55852,
+      "sourceTriangles": 554,
+      "sourceDrawCalls": 1,
+      "bounds": {
+        "min": [
+          -0.34971755743026733,
+          -1.1044732309284377e-05,
+          -0.2605660669390769
+        ],
+        "max": [
+          0.34971755743026733,
+          0.5099381387150058,
+          0.2605682723109336
+        ]
+      },
+      "sizeBytes": 59344,
+      "sizeMB": 0.0566,
+      "triangles": 192,
+      "vertices": 187,
+      "drawCalls": 1,
+      "triangleBudget": 250
+    },
+    "box_b.glb": {
+      "publicPath": "/models/box_b.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\box_b.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/box_cardboard_b01.glb",
+      "assetName": "box_cardboard_b01",
+      "description": "Cardboard shipping box B (distinct low-tri variant)",
+      "sourceSizeBytes": 71052,
+      "sourceTriangles": 560,
+      "sourceDrawCalls": 1,
+      "bounds": {
+        "min": [
+          -0.255152875516457,
+          -0.0006714416667819023,
+          -0.2549619725965046
+        ],
+        "max": [
+          0.255152875516457,
+          0.5218576430343091,
+          0.2549624196313404
+        ]
+      },
+      "sizeBytes": 74548,
+      "sizeMB": 0.0711,
+      "triangles": 196,
+      "vertices": 192,
+      "drawCalls": 1,
+      "triangleBudget": 250
+    },
+    "crate.glb": {
+      "publicPath": "/models/crate.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\crate.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/crate_plywood_a04.glb",
+      "assetName": "crate_plywood_a04",
+      "description": "Warehouse storage crate (low-tri SimReady GLB)",
+      "sourceSizeBytes": 375716,
+      "sourceTriangles": 3542,
+      "sourceDrawCalls": 3,
+      "bounds": {
+        "min": [
+          -0.6076150491097428,
+          -2.8309750557675706e-07,
+          -0.6094750165939331
+        ],
+        "max": [
+          0.6076150491097428,
+          0.4723349958412647,
+          0.6094751358032227
+        ]
+      },
+      "sizeBytes": 348880,
+      "sizeMB": 0.3327,
+      "triangles": 160,
+      "vertices": 424,
+      "drawCalls": 3,
+      "triangleBudget": 250
+    },
+    "dock_prop.glb": {
+      "publicPath": "/models/dock_prop.glb",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\models\\dock_prop.glb",
+      "sourceRepo": "codepawl/simready-glb",
+      "sourcePath": "glb/barrier_fence_metal_a02.glb",
+      "assetName": "barrier_fence_metal_a02",
+      "description": "Warehouse safety barrier / loading dock prop",
+      "sourceSizeBytes": 204316,
+      "sourceTriangles": 3388,
+      "sourceDrawCalls": 1,
+      "bounds": {
+        "min": [
+          -0.11493629217147827,
+          -4.117066367648192e-05,
+          -0.11499701954350938
+        ],
+        "max": [
+          1.1148637533187866,
+          1.0718933005848914,
+          0.11499701954350938
+        ]
+      },
+      "sizeBytes": 205328,
+      "sizeMB": 0.1958,
+      "triangles": 507,
+      "vertices": 567,
+      "drawCalls": 1,
+      "triangleBudget": 600
+    }
+  },
+  "textures": {
+    "warehouse.hdr": {
+      "publicPath": "/textures/warehouse.hdr",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\textures\\warehouse.hdr",
+      "source": "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/empty_warehouse_01_1k.hdr",
+      "polyhavenSlug": "empty_warehouse_01",
+      "license": "CC0",
+      "sizeBytes": 1672140,
+      "sizeMB": 1.5947
+    },
+    "concrete_albedo.jpg": {
+      "publicPath": "/textures/concrete_albedo.jpg",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\textures\\concrete_albedo.jpg",
+      "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_02/concrete_floor_02_diff_1k.jpg",
+      "polyhavenSlug": "concrete_floor_02",
+      "license": "CC0",
+      "description": "Concrete floor albedo",
+      "sizeBytes": 776097,
+      "sizeMB": 0.7401
+    },
+    "concrete_normal.jpg": {
+      "publicPath": "/textures/concrete_normal.jpg",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\textures\\concrete_normal.jpg",
+      "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_02/concrete_floor_02_nor_gl_1k.jpg",
+      "polyhavenSlug": "concrete_floor_02",
+      "license": "CC0",
+      "description": "Concrete floor OpenGL normal",
+      "sizeBytes": 192757,
+      "sizeMB": 0.1838
+    },
+    "concrete_roughness.jpg": {
+      "publicPath": "/textures/concrete_roughness.jpg",
+      "localPath": "C:\\nexai-warehouse-twin\\3d-frontend\\public\\textures\\concrete_roughness.jpg",
+      "source": "https://dl.polyhaven.org/file/ph-assets/Textures/jpg/1k/concrete_floor_02/concrete_floor_02_rough_1k.jpg",
+      "polyhavenSlug": "concrete_floor_02",
+      "license": "CC0",
+      "description": "Concrete floor roughness",
+      "sizeBytes": 318550,
+      "sizeMB": 0.3038
+    }
+  },
+  "constraints": {
+    "maxFileBytes": 5242880,
+    "preferredMaxBytes": 3145728
+  }
+}

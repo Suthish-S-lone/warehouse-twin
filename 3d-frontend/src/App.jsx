@@ -1,7 +1,16 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Text, Html } from '@react-three/drei';
+import { Text, Html } from '@react-three/drei';
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { WarehouseLightingAndPost, WarehouseShell } from './components/WarehouseEnvironment';
+import {
+  InstancedWarehouseRacks,
+  WarehouseProps,
+  scheduleSimReadyAssetPreload,
+} from './components/SimReadyAssets';
+import { QuaterniusWorker, scheduleWorkerAssetPreload } from './components/QuaterniusWorker';
+import { SlottingMiniMap } from './components/SlottingMiniMap';
 
 // ==========================================
 // 1. WAREHOUSE GRID CONSTANTS & GEOMETRY
@@ -10,9 +19,9 @@ const GRID_W = 22; // X: 0 to 21
 const GRID_H = 16; // Y: 0 to 15
 const CELL_SIZE = 2.2; // Spatial visual scale multiplier for spacious 2-lane aisles
 const DOCK_COORD = { x: 10, y: 1 }; // Front center packing dock node
-const PICKER_SPEED = 3.8; // Virtual m/s base speed for picker movement
+const PICKER_SPEED = 1.6; // Real-world 1x walking/pushing m/s matched to animation stride
 const ITEM_PICK_TIME = 4.0; // Seconds to pick an item at rack
-const HUMAN_WALK_SPEED = 1.2; // Real-world human picker walking speed (m/s)
+const HUMAN_WALK_SPEED = 1.2; // Benchmark analytical walking speed (m/s) — unchanged
 
 // World coordinate helper: converts grid (x, y) to 3D (X, 0, Z) centered
 const gridToWorld = (gx, gy, height = 0) => {
@@ -366,281 +375,6 @@ function useProceduralTextures() {
 }
 
 // ==========================================
-// 5. ARCHITECTURAL BUILDING & ENVIRONMENT (RAYCAST=NULL)
-// ==========================================
-function ArchitecturalWarehouse({ textures }) {
-  const floorWidth = GRID_W * CELL_SIZE;
-  const floorDepth = GRID_H * CELL_SIZE;
-
-  // Shared geometry & materials memoized once
-  const wallMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.9, metalness: 0.05 }),
-    []
-  );
-  const steelMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.4, metalness: 0.8 }),
-    []
-  );
-  const curbMat = useMemo(
-    () => new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.8 }),
-    []
-  );
-
-  return (
-    <group position={[0, 0, 0]} raycast={() => null}>
-      {/* 1. Crisp White Concrete Architectural Floor Slab */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, 0]} receiveShadow raycast={() => null}>
-        <planeGeometry args={[floorWidth + 10, floorDepth + 10]} />
-        <meshStandardMaterial color="#f1f5f9" roughness={0.85} metalness={0.12} />
-      </mesh>
-
-      {/* Grid overlay for aesthetic floor tile lines */}
-      <gridHelper
-        args={[Math.max(floorWidth, floorDepth) + 10, Math.max(GRID_W, GRID_H) + 4, '#cbd5e1', '#e2e8f0']}
-        position={[0, 0.005, 0]}
-        raycast={() => null}
-      />
-
-      {/* Yellow Safety Aisle Walk-Lane Borders */}
-      {/* Front cross-aisle (Y=2) */}
-      <mesh
-        position={[0, 0.012, (2 - GRID_H / 2 + 0.5) * CELL_SIZE]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        raycast={() => null}
-      >
-        <planeGeometry args={[floorWidth + 4, 0.16]} />
-        <meshBasicMaterial color="#f59e0b" />
-      </mesh>
-      {/* Back cross-aisle (Y=13) */}
-      <mesh
-        position={[0, 0.012, (13 - GRID_H / 2 + 0.5) * CELL_SIZE]}
-        rotation={[-Math.PI / 2, 0, 0]}
-        raycast={() => null}
-      >
-        <planeGeometry args={[floorWidth + 4, 0.16]} />
-        <meshBasicMaterial color="#f59e0b" />
-      </mesh>
-
-      {/* Painted Bay Numbers on Floor (Front entrance of each bay) */}
-      {[0, 1, 2, 3, 4].map((bayIdx) => {
-        const bayAisleX = bayIdx * 4 + 2.5;
-        const [wx, , wz] = gridToWorld(bayAisleX, 1.8, 0.015);
-        return (
-          <Text
-            key={bayIdx}
-            position={[wx, 0.02, wz]}
-            rotation={[-Math.PI / 2, 0, 0]}
-            fontSize={0.65}
-            color="#94a3b8"
-            anchorX="center"
-            anchorY="middle"
-            raycast={() => null}
-          >
-            {`BAY ${bayIdx}`}
-          </Text>
-        );
-      })}
-
-      {/* 2. Cutaway Tilt-Up Concrete Perimeter Walls (Height = 6.5m) */}
-      {/* Back Wall (Y = 14.5) */}
-      <mesh
-        position={[0, 3.25, (14.5 - GRID_H / 2 + 0.5) * CELL_SIZE]}
-        material={wallMat}
-        receiveShadow
-        raycast={() => null}
-      >
-        <boxGeometry args={[floorWidth + 8, 6.5, 0.5]} />
-      </mesh>
-
-      {/* Left Wall (X = -0.8) */}
-      <mesh
-        position={[(-0.8 - GRID_W / 2 + 0.5) * CELL_SIZE, 3.25, 0]}
-        material={wallMat}
-        receiveShadow
-        raycast={() => null}
-      >
-        <boxGeometry args={[0.5, 6.5, floorDepth + 8]} />
-      </mesh>
-
-      {/* Right Wall (X = 22.8) */}
-      <mesh
-        position={[(22.8 - GRID_W / 2 + 0.5) * CELL_SIZE, 3.25, 0]}
-        material={wallMat}
-        receiveShadow
-        raycast={() => null}
-      >
-        <boxGeometry args={[0.5, 6.5, floorDepth + 8]} />
-      </mesh>
-
-      {/* Front Low Cutaway Architectural Curb (Height = 0.4m) for Unobstructed Camera View */}
-      <mesh
-        position={[0, 0.2, (-0.8 - GRID_H / 2 + 0.5) * CELL_SIZE]}
-        material={curbMat}
-        receiveShadow
-        raycast={() => null}
-      >
-        <boxGeometry args={[floorWidth + 8, 0.4, 0.4]} />
-      </mesh>
-
-      {/* 3. Dark Steel I-Beam Columns along Perimeter */}
-      {[-0.5, 22.5].map((cx, i) =>
-        [2, 6, 10, 14].map((cy, j) => {
-          const [wx, , wz] = gridToWorld(cx, cy, 3.25);
-          return (
-            <mesh key={`${i}-${j}`} position={[wx, 3.25, wz]} material={steelMat} castShadow raycast={() => null}>
-              <boxGeometry args={[0.45, 6.5, 0.45]} />
-            </mesh>
-          );
-        })
-      )}
-
-      {/* 4. Overhead Steel Roof Trusses Spanning Across Warehouse */}
-      {[4, 9, 13].map((ty, idx) => {
-        const [, , wz] = gridToWorld(0, ty, 6.4);
-        return (
-          <group key={idx} position={[0, 6.4, wz]} raycast={() => null}>
-            {/* Main horizontal truss chord */}
-            <mesh material={steelMat} raycast={() => null}>
-              <boxGeometry args={[floorWidth + 7, 0.25, 0.25]} />
-            </mesh>
-            {/* Lower chord */}
-            <mesh position={[0, -0.6, 0]} material={steelMat} raycast={() => null}>
-              <boxGeometry args={[floorWidth + 7, 0.15, 0.15]} />
-            </mesh>
-          </group>
-        );
-      })}
-
-      {/* 5. Staged Wooden Pallets near Packing Dock & Perimeter */}
-      {[-2, 2, 4].map((offset, idx) => {
-        const [wx, , wz] = gridToWorld(DOCK_COORD.x + offset * 1.5, DOCK_COORD.y - 1.5, 0.1);
-        return (
-          <mesh key={idx} position={[wx, 0.1, wz]} castShadow raycast={() => null}>
-            <boxGeometry args={[1.3, 0.2, 1.3]} />
-            <meshStandardMaterial map={textures.palletTexture} roughness={0.8} />
-          </mesh>
-        );
-      })}
-    </group>
-  );
-}
-
-// ==========================================
-// 6. UPGRADED STORAGE RACK WITH PALLETS & CARDBOARD BOXES
-// ==========================================
-function StorageRack({ slot, product, isSelected, isSwapTarget, textures, onSelect, onHover }) {
-  const [hovered, setHovered] = useState(false);
-  const [wx, wy, wz] = gridToWorld(slot.rackX, slot.rackY, 1.0);
-
-  const productRank = product ? product.rank : 999;
-  const ledColor = product ? getVelocityLEDColor(productRank) : '#64748b';
-
-  return (
-    <group
-      position={[wx, wy, wz]}
-      onClick={(e) => {
-        e.stopPropagation();
-        onSelect(slot.slotId);
-      }}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        setHovered(true);
-        if (onHover) onHover(slot, product);
-      }}
-      onPointerOut={(e) => {
-        e.stopPropagation();
-        setHovered(false);
-        if (onHover) onHover(null, null);
-      }}
-    >
-      {/* Wooden Pallet Base underneath rack */}
-      <mesh position={[0, -0.92, 0]} castShadow receiveShadow>
-        <boxGeometry args={[1.25, 0.14, 1.25]} />
-        <meshStandardMaterial map={textures.palletTexture} roughness={0.8} />
-      </mesh>
-
-      {/* Upright Industrial Metal Rack Frame */}
-      <mesh castShadow receiveShadow position={[0, 0, 0]}>
-        <boxGeometry args={[1.2, 1.8, 1.2]} />
-        <meshStandardMaterial
-          color={isSelected ? '#38bdf8' : isSwapTarget ? '#c084fc' : '#1e293b'}
-          roughness={0.4}
-          metalness={0.7}
-        />
-      </mesh>
-
-      {/* Top Tier: Textured Corrugated Cardboard Boxes */}
-      <mesh position={[0, 0.32, 0]} castShadow>
-        <boxGeometry args={[0.98, 0.52, 0.98]} />
-        <meshStandardMaterial map={textures.boxTexture} roughness={0.85} />
-      </mesh>
-
-      {/* Bottom Tier: Textured Corrugated Cardboard Boxes */}
-      <mesh position={[0, -0.38, 0]} castShadow>
-        <boxGeometry args={[0.98, 0.52, 0.98]} />
-        <meshStandardMaterial map={textures.boxTexture} roughness={0.85} />
-      </mesh>
-
-      {/* Velocity LED Strip/Badge on Rack Face */}
-      <mesh position={[0, 0.62, 0.61]}>
-        <boxGeometry args={[0.9, 0.08, 0.04]} />
-        <meshStandardMaterial
-          color={ledColor}
-          emissive={ledColor}
-          emissiveIntensity={isSelected ? 1.5 : hovered ? 1.2 : 0.8}
-        />
-      </mesh>
-
-      {/* Selection Glow Indicator */}
-      {isSelected && (
-        <mesh position={[0, 1.15, 0]}>
-          <ringGeometry args={[0.35, 0.65, 32]} />
-          <meshBasicMaterial color="#38bdf8" side={THREE.DoubleSide} />
-        </mesh>
-      )}
-
-      {/* Floating 3D Rank Label */}
-      {product && (
-        <Text
-          position={[0, 1.05, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-          fontSize={0.32}
-          color="#0f172a"
-          anchorX="center"
-          anchorY="middle"
-        >
-          {`#${product.rank}`}
-        </Text>
-      )}
-
-      {/* Hover Card Tooltip */}
-      {hovered && product && (
-        <Html position={[0, 1.8, 0]} center distanceFactor={14}>
-          <div className="bg-slate-900/95 text-white p-3 rounded-xl shadow-2xl border border-sky-500/50 pointer-events-none w-52 text-xs backdrop-blur-md">
-            <div className="flex items-center justify-between font-bold text-sky-400">
-              <span>{`Slot #${slot.slotId}`}</span>
-              <span className="bg-sky-500/20 text-sky-300 px-1.5 py-0.5 rounded text-[10px]">
-                {`Rank #${product.rank}`}
-              </span>
-            </div>
-            <div className="mt-1 font-semibold text-slate-100 truncate">{product.stock_code}</div>
-            <div className="text-slate-400 text-[11px] truncate">{product.description}</div>
-            <div className="mt-2 pt-1.5 border-t border-slate-800 flex justify-between text-slate-300">
-              <span>
-                Picks: <strong>{product.pick_frequency}</strong>
-              </span>
-              <span>
-                Dist: <strong>{slot.dockDistance?.toFixed(1) || '--'}m</strong>
-              </span>
-            </div>
-          </div>
-        </Html>
-      )}
-    </group>
-  );
-}
-
-// ==========================================
 // 7. UPGRADED PACKING & DISPATCH DOCK
 // ==========================================
 function UpgradedPackingDock({ textures }) {
@@ -648,6 +382,50 @@ function UpgradedPackingDock({ textures }) {
     (DOCK_COORD.x - GRID_W / 2 + 0.5) * CELL_SIZE,
     (DOCK_COORD.y - GRID_H / 2 + 0.5) * CELL_SIZE,
   ];
+
+  // Merge repeated static outbound cartons & dual monitor parts to cut draw calls
+  const mergedDockGeos = useMemo(() => {
+    const cartonBase = new THREE.BoxGeometry(0.55, 0.4, 0.55);
+    const cartonParts = [-1.4, -0.5, 0.4, 1.3].map((cx) => {
+      const g = cartonBase.clone();
+      g.translate(cx, 1.05, 0.5);
+      return g;
+    });
+    cartonBase.dispose();
+
+    const screenBase = new THREE.BoxGeometry(0.65, 0.42, 0.05);
+    const standBase = new THREE.CylinderGeometry(0.04, 0.04, 0.25, 8);
+    const screenParts = [-0.8, 0.8].map((mx) => {
+      const g = screenBase.clone();
+      g.translate(mx, 1.3, -0.6);
+      return g;
+    });
+    const standParts = [-0.8, 0.8].map((mx) => {
+      const g = standBase.clone();
+      g.translate(mx, 1.05, -0.6);
+      return g;
+    });
+    screenBase.dispose();
+    standBase.dispose();
+
+    const cartons = mergeGeometries(cartonParts, false);
+    const screens = mergeGeometries(screenParts, false);
+    const stands = mergeGeometries(standParts, false);
+
+    cartonParts.forEach((g) => g.dispose());
+    screenParts.forEach((g) => g.dispose());
+    standParts.forEach((g) => g.dispose());
+
+    return { cartons, screens, stands };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      mergedDockGeos.cartons?.dispose();
+      mergedDockGeos.screens?.dispose();
+      mergedDockGeos.stands?.dispose();
+    };
+  }, [mergedDockGeos]);
 
   return (
     <group position={[dx, 0, dz - 1.4]} raycast={() => null}>
@@ -658,38 +436,35 @@ function UpgradedPackingDock({ textures }) {
       </mesh>
 
       {/* White & Slate Supervisory Workstation Platform */}
-      <mesh position={[0, 0.6, -0.6]} castShadow receiveShadow raycast={() => null}>
+      <mesh position={[0, 0.6, -0.6]} receiveShadow raycast={() => null}>
         <boxGeometry args={[4.2, 0.95, 1.1]} />
         <meshStandardMaterial color="#f8fafc" roughness={0.4} metalness={0.2} />
       </mesh>
 
       {/* Roller Conveyors */}
-      <mesh position={[0, 0.65, 0.5]} castShadow raycast={() => null}>
+      <mesh position={[0, 0.65, 0.5]} receiveShadow raycast={() => null}>
         <boxGeometry args={[4.8, 0.45, 0.8]} />
         <meshStandardMaterial color="#334155" metalness={0.8} roughness={0.2} />
       </mesh>
 
-      {/* Textured Cardboard Outbound Cartons on Conveyor */}
-      {[-1.4, -0.5, 0.4, 1.3].map((cx, idx) => (
-        <mesh key={idx} position={[cx, 1.05, 0.5]} castShadow raycast={() => null}>
-          <boxGeometry args={[0.55, 0.4, 0.55]} />
+      {/* Merged Textured Cardboard Outbound Cartons on Conveyor (1 draw call, no shadow pass) */}
+      {mergedDockGeos.cartons && (
+        <mesh geometry={mergedDockGeos.cartons} raycast={() => null}>
           <meshStandardMaterial map={textures.boxTexture} roughness={0.85} />
         </mesh>
-      ))}
+      )}
 
-      {/* Dual Monitor Terminals */}
-      {[-0.8, 0.8].map((mx, idx) => (
-        <group key={idx} position={[mx, 1.3, -0.6]} raycast={() => null}>
-          <mesh>
-            <boxGeometry args={[0.65, 0.42, 0.05]} />
-            <meshStandardMaterial color="#0284c7" emissive="#0284c7" emissiveIntensity={0.6} />
-          </mesh>
-          <mesh position={[0, -0.25, 0]}>
-            <cylinderGeometry args={[0.04, 0.04, 0.25, 8]} />
-            <meshStandardMaterial color="#0f172a" />
-          </mesh>
-        </group>
-      ))}
+      {/* Merged Dual Monitor Terminals */}
+      {mergedDockGeos.screens && (
+        <mesh geometry={mergedDockGeos.screens} raycast={() => null}>
+          <meshStandardMaterial color="#0284c7" emissive="#0284c7" emissiveIntensity={0.6} />
+        </mesh>
+      )}
+      {mergedDockGeos.stands && (
+        <mesh geometry={mergedDockGeos.stands} raycast={() => null}>
+          <meshStandardMaterial color="#0f172a" />
+        </mesh>
+      )}
 
       {/* 3D Header Label */}
       <Text
@@ -718,53 +493,111 @@ function PickerPathRibbon({ waypoints, color = '#10b981' }) {
     });
   }, [waypoints]);
 
-  if (points.length < 2) return null;
+  const lineObj = useMemo(() => {
+    if (points.length < 2) return null;
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
+    const lineMat = new THREE.LineBasicMaterial({ color, linewidth: 3 });
+    return new THREE.Line(lineGeo, lineMat);
+  }, [points, color]);
 
-  const lineGeo = new THREE.BufferGeometry().setFromPoints(points);
-  return (
-    <primitive
-      object={new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color, linewidth: 3 }))}
-      raycast={() => null}
-    />
-  );
+  useEffect(() => {
+    return () => {
+      if (lineObj) {
+        lineObj.geometry.dispose();
+        lineObj.material.dispose();
+      }
+    };
+  }, [lineObj]);
+
+  if (!lineObj) return null;
+
+  return <primitive object={lineObj} raycast={() => null} />;
 }
 
-// Numbered floating stop markers for active batch
+// Numbered floating stop markers for active batch (1 instancedMesh + lightweight Html pills)
+const MAX_BATCH_MARKERS = 64;
+
 function BatchTargetMarkers({ stops, currentSegmentIdx }) {
+  const sphereMeshRef = useRef();
+
+  const sphereGeo = useMemo(() => new THREE.SphereGeometry(0.32, 14, 14), []);
+  const sphereMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      sphereGeo.dispose();
+      sphereMat.dispose();
+    };
+  }, [sphereGeo, sphereMat]);
+
+  useLayoutEffect(() => {
+    const mesh = sphereMeshRef.current;
+    if (!mesh || !stops) return;
+
+    const dummy = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+    const count = Math.min(stops.length, MAX_BATCH_MARKERS);
+
+    for (let i = 0; i < count; i++) {
+      const stop = stops[i];
+      const [wx, , wz] = gridToWorld(stop.rackX, stop.rackY, 0);
+      const isCurrent = currentSegmentIdx === stop.stopNumber - 1;
+      const isCompleted = currentSegmentIdx > stop.stopNumber - 1;
+      const hex = isCurrent ? '#0284c7' : isCompleted ? '#059669' : '#d97706';
+
+      dummy.position.set(wx, 2.35, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+
+      tmpColor.set(hex).multiplyScalar(isCurrent ? 1.3 : 0.95);
+      mesh.setColorAt(i, tmpColor);
+    }
+
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+  }, [stops, currentSegmentIdx]);
+
+  if (!stops || stops.length === 0) return null;
+
   return (
     <group raycast={() => null}>
+      <instancedMesh
+        ref={sphereMeshRef}
+        args={[sphereGeo, sphereMat, MAX_BATCH_MARKERS]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
       {stops.map((stop) => {
         const [wx, , wz] = gridToWorld(stop.rackX, stop.rackY, 0);
         const isCurrent = currentSegmentIdx === stop.stopNumber - 1;
         const isCompleted = currentSegmentIdx > stop.stopNumber - 1;
-        const markerColor = isCurrent ? '#0284c7' : isCompleted ? '#059669' : '#d97706';
+        const badgeClass = isCurrent
+          ? 'bg-sky-600 border-sky-300'
+          : isCompleted
+          ? 'bg-emerald-600 border-emerald-300'
+          : 'bg-amber-600 border-amber-300';
 
         return (
-          <group key={stop.slotId} position={[wx, 0, wz]} raycast={() => null}>
-            {/* Numbered Badge above Rack */}
-            <group position={[0, 2.5, 0]} raycast={() => null}>
-              <mesh raycast={() => null}>
-                <sphereGeometry args={[0.34, 16, 16]} />
-                <meshStandardMaterial
-                  color={markerColor}
-                  emissive={markerColor}
-                  emissiveIntensity={isCurrent ? 0.9 : 0.4}
-                />
-              </mesh>
-              <Text
-                position={[0, 0, 0.36]}
-                fontSize={0.34}
-                color="#ffffff"
-                anchorX="center"
-                anchorY="middle"
-                outlineWidth={0.03}
-                outlineColor="#0f172a"
-                raycast={() => null}
-              >
-                {String(stop.stopNumber)}
-              </Text>
-            </group>
-          </group>
+          <Html
+            key={stop.slotId}
+            position={[wx, 2.8, wz]}
+            center
+            distanceFactor={16}
+            zIndexRange={[10, 1]}
+            style={{ pointerEvents: 'none' }}
+          >
+            <span
+              className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-black text-white border shadow-md select-none ${badgeClass}`}
+            >
+              {stop.stopNumber}
+            </span>
+          </Html>
         );
       })}
     </group>
@@ -780,10 +613,12 @@ function ArticulatedPickerUnit({
   segments,
   currentSegmentIdx,
   isPlaying,
-  simSpeed,
+  speedRef,
   carriedBoxCount,
   textures,
   otherPickersRef,
+  fpvStateRef,
+  isFpvActive,
   onSegmentComplete,
   onTripComplete,
   onPickAction,
@@ -795,6 +630,57 @@ function ArticulatedPickerUnit({
   const rightLegRef = useRef();
   const leftArmRef = useRef();
   const rightArmRef = useRef();
+  const cartBoxesRef = useRef();
+
+  // Merged 4 cart wheels + instanced carried box geometry (cuts shadow & main draw calls)
+  const mergedWheelsGeo = useMemo(() => {
+    const base = new THREE.CylinderGeometry(0.1, 0.1, 0.12, 12);
+    base.rotateZ(Math.PI / 2);
+    const parts = [];
+    for (const wx of [-0.44, 0.44]) {
+      for (const wz of [-0.48, 0.48]) {
+        const g = base.clone();
+        g.translate(wx, 0.1, wz);
+        parts.push(g);
+      }
+    }
+    base.dispose();
+    const merged = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+    return merged;
+  }, []);
+
+  const cartBoxGeo = useMemo(() => new THREE.BoxGeometry(0.3, 0.2, 0.38), []);
+  const cartBoxMat = useMemo(
+    () => new THREE.MeshStandardMaterial({ map: textures.boxTexture, roughness: 0.85, metalness: 0.04 }),
+    [textures.boxTexture]
+  );
+
+  useEffect(() => {
+    return () => {
+      mergedWheelsGeo?.dispose();
+      cartBoxGeo.dispose();
+      cartBoxMat.dispose();
+    };
+  }, [mergedWheelsGeo, cartBoxGeo, cartBoxMat]);
+
+  useLayoutEffect(() => {
+    const mesh = cartBoxesRef.current;
+    if (!mesh) return;
+    const count = Math.min(carriedBoxCount, 8);
+    const dummy = new THREE.Object3D();
+    for (let idx = 0; idx < count; idx++) {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      dummy.position.set((col - 0.5) * 0.34, 0.1 + row * 0.22, (row % 2 - 0.5) * 0.1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+    }
+    mesh.count = count;
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [carriedBoxCount]);
 
   // Internal state machine variables (refs prevent 60fps React re-renders)
   const segmentIdxRef = useRef(0);
@@ -814,6 +700,7 @@ function ArticulatedPickerUnit({
   }, [currentSegmentIdx]);
 
   useFrame(({ clock }, delta) => {
+    const simSpeed = speedRef?.current ?? 1;
     if (beaconRef.current) {
       beaconRef.current.rotation.y += delta * (stateRef.current === 'YIELDING' ? 16 : 6);
     }
@@ -948,13 +835,30 @@ function ArticulatedPickerUnit({
     if (rightLegRef.current) rightLegRef.current.rotation.x = -walkCycle * 0.55;
     if (leftArmRef.current) leftArmRef.current.rotation.x = -walkCycle * 0.45;
     if (rightArmRef.current) rightArmRef.current.rotation.x = walkCycle * 0.45;
+
+    if (isFpvActive && fpvStateRef && rootGroupRef.current) {
+      const yaw = rootGroupRef.current.rotation.y;
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      fpvStateRef.current = {
+        workerId,
+        position: [posX, 0, posZ],
+        eyePosition: [posX + fwdX * 0.2, 1.56, posZ + fwdZ * 0.2],
+        yaw,
+        forward: [fwdX, 0, fwdZ],
+        lookAhead: [posX + fwdX * 2.5, 1.4, posZ + fwdZ * 2.5],
+        isWalking: true,
+        isPicking: false,
+        walkPhase: clock.elapsedTime * 9,
+      };
+    }
   });
 
   return (
     <group ref={rootGroupRef} position={gridToWorld(DOCK_COORD.x, DOCK_COORD.y, 0)} raycast={() => null}>
       {/* Floating Congestion Yielding Badge */}
       {isYieldingBadge && (
-        <Html position={[0, 2.4, 0]} center distanceFactor={14}>
+        <Html position={[0, 2.4, 0]} center distanceFactor={14} zIndexRange={[10, 1]}>
           <div className="bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] tracking-wide shadow-xl uppercase animate-bounce whitespace-nowrap">
             ⚠️ AISLE CONGESTION - YIELDING
           </div>
@@ -963,30 +867,27 @@ function ArticulatedPickerUnit({
 
       {/* 1. INDUSTRIAL AGV PICKING CART (Pushed in front of worker) */}
       <group position={[0, 0, 0.4]}>
-        {/* Cart Base Chassis */}
-        <mesh position={[0, 0.22, 0]} castShadow>
+        {/* Cart Base Chassis (shadow caster) */}
+        <mesh position={[0, 0.22, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.95, 0.22, 1.25]} />
-          <meshStandardMaterial color="#0284c7" metalness={0.7} roughness={0.3} />
+          <meshStandardMaterial color="#0284c7" metalness={0.72} roughness={0.28} />
         </mesh>
 
-        {/* 4 Wheels */}
-        {[-0.44, 0.44].map((x, i) =>
-          [-0.48, 0.48].map((z, j) => (
-            <mesh key={`${i}-${j}`} position={[x, 0.1, z]} rotation={[0, 0, Math.PI / 2]}>
-              <cylinderGeometry args={[0.1, 0.1, 0.12, 16]} />
-              <meshStandardMaterial color="#0f172a" />
-            </mesh>
-          ))
+        {/* Merged 4 Wheels (1 draw call, no shadow cast) */}
+        {mergedWheelsGeo && (
+          <mesh geometry={mergedWheelsGeo}>
+            <meshStandardMaterial color="#0f172a" roughness={0.78} metalness={0.18} />
+          </mesh>
         )}
 
         {/* Upright Handlebar & Tablet Screen */}
-        <mesh position={[0, 0.72, -0.55]} castShadow>
+        <mesh position={[0, 0.72, -0.55]}>
           <boxGeometry args={[0.75, 0.85, 0.06]} />
-          <meshStandardMaterial color="#334155" metalness={0.8} />
+          <meshStandardMaterial color="#334155" metalness={0.82} roughness={0.32} />
         </mesh>
         <mesh position={[0, 1.1, -0.52]}>
           <boxGeometry args={[0.38, 0.24, 0.04]} />
-          <meshStandardMaterial color="#38bdf8" emissive="#38bdf8" emissiveIntensity={0.8} />
+          <meshStandardMaterial color="#38bdf8" emissive="#38bdf8" emissiveIntensity={0.8} roughness={0.2} metalness={0.1} />
         </mesh>
 
         {/* Flashing Amber / Worker Color Safety Beacon */}
@@ -997,26 +898,20 @@ function ArticulatedPickerUnit({
               color={isYieldingBadge ? '#f59e0b' : vestColor}
               emissive={isYieldingBadge ? '#f59e0b' : vestColor}
               emissiveIntensity={isYieldingBadge ? 2.5 : 1.2}
+              roughness={0.25}
+              metalness={0.2}
             />
           </mesh>
         </group>
 
-        {/* Stacked Corrugated Cardboard Boxes on Cart */}
+        {/* Instanced Stacked Corrugated Cardboard Boxes on Cart (1 draw call, no shadow cast) */}
         <group position={[0, 0.44, 0.15]}>
-          {Array.from({ length: Math.min(carriedBoxCount, 8) }).map((_, idx) => {
-            const col = idx % 2;
-            const row = Math.floor(idx / 2);
-            return (
-              <mesh
-                key={idx}
-                position={[(col - 0.5) * 0.34, 0.1 + row * 0.22, (row % 2 - 0.5) * 0.1]}
-                castShadow
-              >
-                <boxGeometry args={[0.3, 0.2, 0.38]} />
-                <meshStandardMaterial map={textures.boxTexture} roughness={0.85} />
-              </mesh>
-            );
-          })}
+          <instancedMesh
+            ref={cartBoxesRef}
+            args={[cartBoxGeo, cartBoxMat, 8]}
+            visible={carriedBoxCount > 0}
+            frustumCulled={false}
+          />
         </group>
       </group>
 
@@ -1026,7 +921,7 @@ function ArticulatedPickerUnit({
         <group ref={leftLegRef} position={[-0.15, 0.55, 0]}>
           <mesh position={[0, -0.28, 0]}>
             <cylinderGeometry args={[0.08, 0.08, 0.56, 12]} />
-            <meshStandardMaterial color="#1e293b" />
+            <meshStandardMaterial color="#1e293b" roughness={0.78} metalness={0.06} />
           </mesh>
         </group>
 
@@ -1034,26 +929,26 @@ function ArticulatedPickerUnit({
         <group ref={rightLegRef} position={[0.15, 0.55, 0]}>
           <mesh position={[0, -0.28, 0]}>
             <cylinderGeometry args={[0.08, 0.08, 0.56, 12]} />
-            <meshStandardMaterial color="#1e293b" />
+            <meshStandardMaterial color="#1e293b" roughness={0.78} metalness={0.06} />
           </mesh>
         </group>
 
-        {/* Torso with High-Vis Safety Vest */}
-        <mesh position={[0, 0.98, 0]} castShadow>
+        {/* Torso with High-Vis Safety Vest (shadow caster) */}
+        <mesh position={[0, 0.98, 0]} castShadow receiveShadow>
           <boxGeometry args={[0.44, 0.58, 0.28]} />
-          <meshStandardMaterial color={vestColor} roughness={0.5} />
+          <meshStandardMaterial color={vestColor} roughness={0.52} metalness={0.08} />
         </mesh>
         {/* Reflective silver vest stripe */}
         <mesh position={[0, 1.0, 0.15]}>
           <planeGeometry args={[0.4, 0.09]} />
-          <meshBasicMaterial color="#ffffff" />
+          <meshStandardMaterial color="#e2e8f0" roughness={0.25} metalness={0.85} />
         </mesh>
 
         {/* Left Arm */}
         <group ref={leftArmRef} position={[-0.26, 1.15, 0]}>
           <mesh position={[0, -0.22, 0]}>
             <cylinderGeometry args={[0.06, 0.06, 0.44, 10]} />
-            <meshStandardMaterial color="#1e293b" />
+            <meshStandardMaterial color="#1e293b" roughness={0.76} metalness={0.05} />
           </mesh>
         </group>
 
@@ -1061,54 +956,197 @@ function ArticulatedPickerUnit({
         <group ref={rightArmRef} position={[0.26, 1.15, 0]}>
           <mesh position={[0, -0.22, 0]}>
             <cylinderGeometry args={[0.06, 0.06, 0.44, 10]} />
-            <meshStandardMaterial color="#1e293b" />
+            <meshStandardMaterial color="#1e293b" roughness={0.76} metalness={0.05} />
           </mesh>
         </group>
 
         {/* Head & White Safety Hard Hat */}
-        <mesh position={[0, 1.45, 0]} castShadow>
+        <mesh position={[0, 1.45, 0]}>
           <sphereGeometry args={[0.14, 16, 16]} />
-          <meshStandardMaterial color="#fcd34d" roughness={0.8} />
+          <meshStandardMaterial color="#fcd34d" roughness={0.65} metalness={0.02} />
         </mesh>
         <mesh position={[0, 1.54, 0]}>
           <cylinderGeometry args={[0.19, 0.18, 0.1, 16]} />
-          <meshStandardMaterial color="#ffffff" metalness={0.2} roughness={0.3} />
+          <meshStandardMaterial color="#ffffff" metalness={0.25} roughness={0.28} />
         </mesh>
       </group>
     </group>
   );
 }
 
-// Camera Presets Manager
-function CameraController({ cameraMode, focusPos }) {
-  const controlsRef = useRef();
+// Analytical rack bay AABBs & perimeter bounds for instant zero-raycast TPV collision pullback
+const RACK_BAY_AABBS = [
+  [2, 3],
+  [6, 7],
+  [10, 11],
+  [14, 15],
+  [18, 19],
+].map(([c0, c1]) => {
+  const minX = (c0 - GRID_W / 2 + 0.5) * CELL_SIZE - 0.85;
+  const maxX = (c1 - GRID_W / 2 + 0.5) * CELL_SIZE + 0.85;
+  const minZ = (3 - GRID_H / 2 + 0.5) * CELL_SIZE - 0.85;
+  const maxZ = (12 - GRID_H / 2 + 0.5) * CELL_SIZE + 0.85;
+  return { minX, maxX, minZ, maxZ, maxY: 2.4 };
+});
 
-  useEffect(() => {
-    if (!controlsRef.current) return;
-    if (cameraMode === 'TOP') {
-      controlsRef.current.target.set(0, 0, 0);
-      controlsRef.current.object.position.set(0, 48, 0.1);
-    } else if (cameraMode === 'PERSPECTIVE') {
-      controlsRef.current.target.set(0, 0, 0);
-      controlsRef.current.object.position.set(0, 32, 38);
+const SHELL_BOUNDS = {
+  minX: (-0.8 - GRID_W / 2 + 0.5) * CELL_SIZE + 0.55,
+  maxX: (22.8 - GRID_W / 2 + 0.5) * CELL_SIZE - 0.55,
+  minZ: (-0.8 - GRID_H / 2 + 0.5) * CELL_SIZE + 0.55,
+  maxZ: (14.5 - GRID_H / 2 + 0.5) * CELL_SIZE - 0.55,
+  maxY: 4.95,
+};
+
+function pointHitsObstacle(x, y, z) {
+  if (
+    x < SHELL_BOUNDS.minX ||
+    x > SHELL_BOUNDS.maxX ||
+    z < SHELL_BOUNDS.minZ ||
+    z > SHELL_BOUNDS.maxZ ||
+    y > SHELL_BOUNDS.maxY ||
+    y < 0.25
+  ) {
+    return true;
+  }
+  if (y <= 2.4) {
+    for (let i = 0; i < RACK_BAY_AABBS.length; i++) {
+      const b = RACK_BAY_AABBS[i];
+      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+        return true;
+      }
     }
-  }, [cameraMode]);
+  }
+  return false;
+}
 
-  useFrame(() => {
-    if (cameraMode === 'FOLLOW' && controlsRef.current && focusPos) {
-      controlsRef.current.target.lerp(new THREE.Vector3(focusPos[0], 0.5, focusPos[2]), 0.08);
+/**
+ * FollowerCameraRig
+ * Smoothly follows the active worker in either FPV (eye level with outstretched arms + cart)
+ * or TPV (2.5m behind, 2.4m above with analytical rack/wall/roof collision pullback).
+ * Supports bounded mouse-drag freelook that springs cleanly back to 0 on release.
+ */
+function FollowerCameraRig({ viewMode, fpvStateRef, freelookRef }) {
+  const initializedRef = useRef(false);
+  const posSmoothRef = useRef(new THREE.Vector3());
+  const quatTargetRef = useRef(new THREE.Quaternion());
+  const lookMatrixRef = useRef(new THREE.Matrix4());
+  const camTargetVecRef = useRef(new THREE.Vector3());
+  const lookTargetVecRef = useRef(new THREE.Vector3());
+  const upVecRef = useRef(new THREE.Vector3(0, 1, 0));
+
+  useFrame(({ camera }, rawDelta) => {
+    const delta = Math.min(rawDelta, 0.1);
+    const state = fpvStateRef.current;
+    if (!state) return;
+
+    // Exponentially spring freelook offsets back to 0 when mouse button is released
+    const fl = freelookRef.current;
+    if (!fl.dragging) {
+      const springDecay = Math.exp(-8 * delta);
+      fl.yaw *= springDecay;
+      fl.pitch *= springDecay;
+      if (Math.abs(fl.yaw) < 0.0005) fl.yaw = 0;
+      if (Math.abs(fl.pitch) < 0.0005) fl.pitch = 0;
     }
-  });
 
-  return (
-    <OrbitControls
-      ref={controlsRef}
-      makeDefault
-      maxPolarAngle={cameraMode === 'TOP' ? 0.01 : Math.PI / 2.05}
-      minDistance={8}
-      maxDistance={85}
-    />
-  );
+    const baseYaw = state.yaw ?? 0;
+    const [px, , pz] = state.position || [0, 0, 0];
+
+    const desiredPos = camTargetVecRef.current;
+    const desiredLook = lookTargetVecRef.current;
+
+    if (viewMode === 'FPV') {
+      const [ex, ey, ez] = state.eyePosition || [px, 1.56, pz];
+      const bob = state.isWalking ? Math.sin(state.walkPhase || 0) * 0.015 : 0;
+      desiredPos.set(ex, ey + bob, ez);
+
+      // Compute look direction from path look-ahead blended with freelook yaw/pitch
+      const [lx, ly, lz] = state.lookAhead || [
+        ex + Math.sin(baseYaw) * 2.5,
+        1.08,
+        ez + Math.cos(baseYaw) * 2.5,
+      ];
+      const pathYaw = Math.atan2(lx - ex, lz - ez);
+      const basePitch = Math.atan2(ly - ey, Math.hypot(lx - ex, lz - ez));
+      const totalYaw = pathYaw + fl.yaw;
+      const totalPitch = THREE.MathUtils.clamp(
+        basePitch + fl.pitch,
+        THREE.MathUtils.degToRad(-45),
+        THREE.MathUtils.degToRad(65)
+      );
+
+      const cosP = Math.cos(totalPitch);
+      desiredLook.set(
+        desiredPos.x + Math.sin(totalYaw) * cosP * 2.5,
+        desiredPos.y + Math.sin(totalPitch) * 2.5,
+        desiredPos.z + Math.cos(totalYaw) * cosP * 2.5
+      );
+    } else {
+      // TPV chase camera: 2.5m behind and 2.4m above worker, looking slightly ahead
+      const chaseYaw = baseYaw + fl.yaw;
+      const chaseDist = 2.5;
+      const chaseHeight = THREE.MathUtils.clamp(2.4 - fl.pitch * 1.4, 1.25, 3.6);
+
+      const pivotX = px;
+      const pivotY = 1.4;
+      const pivotZ = pz;
+
+      const idealX = px - Math.sin(chaseYaw) * chaseDist;
+      const idealY = chaseHeight;
+      const idealZ = pz - Math.cos(chaseYaw) * chaseDist;
+
+      // Analytical pullback if rack, wall, or roof intersects chase ray
+      let safeT = 1.0;
+      const samples = 24;
+      for (let s = 1; s <= samples; s++) {
+        const t = s / samples;
+        const sx = pivotX + (idealX - pivotX) * t;
+        const sy = pivotY + (idealY - pivotY) * t;
+        const sz = pivotZ + (idealZ - pivotZ) * t;
+        if (pointHitsObstacle(sx, sy, sz)) {
+          safeT = Math.max(0.28, (s - 1) / samples);
+          break;
+        }
+      }
+
+      desiredPos.set(
+        pivotX + (idealX - pivotX) * safeT,
+        pivotY + (idealY - pivotY) * safeT,
+        pivotZ + (idealZ - pivotZ) * safeT
+      );
+
+      desiredLook.set(
+        px + Math.sin(chaseYaw) * 1.6,
+        1.25 + fl.pitch * 1.2,
+        pz + Math.cos(chaseYaw) * 1.6
+      );
+    }
+
+    if (!initializedRef.current) {
+      posSmoothRef.current.copy(desiredPos);
+      camera.position.copy(desiredPos);
+      lookMatrixRef.current.lookAt(desiredPos, desiredLook, upVecRef.current);
+      camera.quaternion.setFromRotationMatrix(lookMatrixRef.current);
+      initializedRef.current = true;
+      return;
+    }
+
+    // Lock FPV position directly onto eyePosition once settled (zero trailing lag into shoulders
+    // even at 2x speed), while still smoothing TPV <-> FPV view switches and TPV chase motion.
+    const camDist = posSmoothRef.current.distanceTo(desiredPos);
+    const posAlpha =
+      viewMode === 'FPV' && camDist < 0.55 ? 1.0 : 1 - Math.exp(-10 * delta);
+    const rotAlpha = 1 - Math.exp(-(viewMode === 'FPV' ? 14 : 8) * delta);
+
+    posSmoothRef.current.lerp(desiredPos, posAlpha);
+    camera.position.copy(posSmoothRef.current);
+
+    lookMatrixRef.current.lookAt(camera.position, desiredLook, upVecRef.current);
+    quatTargetRef.current.setFromRotationMatrix(lookMatrixRef.current);
+    camera.quaternion.slerp(quatTargetRef.current, rotAlpha);
+  }, 0);
+
+  return null;
 }
 
 // ==========================================
@@ -1126,17 +1164,191 @@ export default function App() {
 
   // Stretch Goals Configuration
   const [batchSize, setBatchSize] = useState(3);
-  const [fleetSize, setFleetSize] = useState(3); // 1, 2, or 3 pickers
-  const [simSpeed, setSimSpeed] = useState(5);
+  const [fleetSize, setFleetSize] = useState(1); // Phase 2 starts at 1 Picker; user can test 2 or 3
+  const [selectedFpvWorkerId, setSelectedFpvWorkerId] = useState(0);
+  const activeFpvWorkerId = selectedFpvWorkerId < fleetSize ? selectedFpvWorkerId : 0;
+  const [viewMode, setViewMode] = useState('FPV'); // 'FPV' (default) | 'TPV'
   const [isPlaying, setIsPlaying] = useState(true);
+  const [isFastForward, setIsFastForward] = useState(false);
+
+  // Speed ref (1x base, 2x while ArrowRight held) & camera refs (zero useFrame React state)
+  const showLocomotionDebug = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1',
+    []
+  );
+  const speedRef = useRef(1);
+  const debugSpeedDomRef = useRef(null);
+  const debugIkDomRef = useRef(null);
+  const [locomotionDebug, setLocomotionDebug] = useState({
+    workerId: 0,
+    state: 'SPEED_UP',
+    clipName: 'Walk_Loop',
+    history: ['SPEED_UP'],
+  });
+  const handleLocomotionStateChange = useCallback(
+    ({ workerId, state, clipName }) => {
+      if (!showLocomotionDebug) return;
+      setLocomotionDebug((prev) => ({
+        workerId,
+        state,
+        clipName,
+        history:
+          prev.workerId !== workerId
+            ? [state]
+            : prev.history[prev.history.length - 1] === state
+            ? prev.history
+            : [...prev.history.slice(-5), state],
+      }));
+    },
+    [showLocomotionDebug]
+  );
+  const fpvStateRef = useRef({
+    workerId: 0,
+    position: gridToWorld(DOCK_COORD.x, DOCK_COORD.y, 0),
+    eyePosition: gridToWorld(DOCK_COORD.x, DOCK_COORD.y, 1.56),
+    yaw: 0,
+    forward: [0, 0, 1],
+    lookAhead: gridToWorld(DOCK_COORD.x, DOCK_COORD.y + 1, 1.08),
+    isWalking: false,
+    isPicking: false,
+    walkPhase: 0,
+    groundSpeed: 0,
+    ikWeight: 1,
+  });
+
+  useEffect(() => {
+    if (!showLocomotionDebug) return undefined;
+    const timer = window.setInterval(() => {
+      const s = fpvStateRef.current;
+      if (debugSpeedDomRef.current) {
+        debugSpeedDomRef.current.textContent = `${(s.groundSpeed || 0).toFixed(2)} m/s`;
+      }
+      if (debugIkDomRef.current) {
+        debugIkDomRef.current.textContent = `IK ${(s.ikWeight ?? 1).toFixed(2)}`;
+      }
+    }, 32);
+    return () => window.clearInterval(timer);
+  }, [showLocomotionDebug]);
+  const freelookRef = useRef({
+    dragging: false,
+    lastX: 0,
+    lastY: 0,
+    yaw: 0,
+    pitch: 0,
+  });
 
   // UI State
   const [selectedSlotId, setSelectedSlotId] = useState(null);
+  const [hoveredSlotId, setHoveredSlotId] = useState(null);
+  const [miniMapExpanded, setMiniMapExpanded] = useState(false);
   const [swapFeedback, setSwapFeedback] = useState(null);
-  const [hoveredProduct, setHoveredProduct] = useState(null);
-  const [cameraMode, setCameraMode] = useState('PERSPECTIVE');
-  const [leftPanelOpen, setLeftPanelOpen] = useState(true);
+  const [leftPanelOpen, setLeftPanelOpen] = useState(false); // Collapsed by default per Q6
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [highGraphics, setHighGraphics] = useState(false);
+
+  // Clear freelook drag immediately whenever mini-map opens
+  useEffect(() => {
+    if (miniMapExpanded) {
+      freelookRef.current.dragging = false;
+    }
+  }, [miniMapExpanded]);
+
+  useEffect(() => {
+    const cancelSimReady = scheduleSimReadyAssetPreload();
+    const cancelWorker = scheduleWorkerAssetPreload();
+    return () => {
+      cancelSimReady?.();
+      cancelWorker?.();
+    };
+  }, []);
+
+  // Global keyboard shortcuts: ArrowRight hold (2x speed), V (FPV<->TPV), 1/2/3 (avatar switch)
+  useEffect(() => {
+    const isInputFocused = (target) => {
+      if (!target) return false;
+      const tag = target.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
+    };
+
+    const resetTransientInputs = () => {
+      speedRef.current = 1;
+      setIsFastForward(false);
+      freelookRef.current.dragging = false;
+    };
+
+    const onKeyDown = (e) => {
+      if (isInputFocused(e.target)) return;
+
+      if (e.code === 'ArrowRight') {
+        e.preventDefault();
+        if (!e.repeat) {
+          speedRef.current = 2;
+          setIsFastForward(true);
+        }
+        return;
+      }
+
+      if (!e.repeat && e.code === 'KeyV') {
+        e.preventDefault();
+        setViewMode((prev) => (prev === 'FPV' ? 'TPV' : 'FPV'));
+        return;
+      }
+
+      if (!e.repeat && e.code === 'KeyM') {
+        e.preventDefault();
+        setMiniMapExpanded((prev) => !prev);
+        return;
+      }
+
+      if (!e.repeat && e.code === 'Escape') {
+        if (selectedSlotId !== null) {
+          e.preventDefault();
+          setSelectedSlotId(null);
+        } else if (miniMapExpanded) {
+          e.preventDefault();
+          setMiniMapExpanded(false);
+        }
+        return;
+      }
+
+      if (!e.repeat && fleetSize > 1) {
+        if (e.code === 'Digit1') setSelectedFpvWorkerId(0);
+        else if (e.code === 'Digit2' && fleetSize >= 2) setSelectedFpvWorkerId(1);
+        else if (e.code === 'Digit3' && fleetSize >= 3) setSelectedFpvWorkerId(2);
+      }
+    };
+
+    const onKeyUp = (e) => {
+      if (e.code === 'ArrowRight') {
+        speedRef.current = 1;
+        setIsFastForward(false);
+      }
+    };
+
+    const onVisibilityChange = () => {
+      if (document.hidden) resetTransientInputs();
+    };
+
+    const onPointerRelease = () => {
+      freelookRef.current.dragging = false;
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', resetTransientInputs);
+    window.addEventListener('pointerup', onPointerRelease);
+    window.addEventListener('pointercancel', onPointerRelease);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', resetTransientInputs);
+      window.removeEventListener('pointerup', onPointerRelease);
+      window.removeEventListener('pointercancel', onPointerRelease);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [fleetSize, miniMapExpanded, selectedSlotId]);
 
   // Shared Procedural Textures (Memoized once)
   const textures = useProceduralTextures();
@@ -1274,18 +1486,19 @@ export default function App() {
     };
   }, [dataLoaded, orders, baselineProdToSlot, customProdToSlot, slotsWithDistances, batchSize]);
 
-  // Helper: Generates TSP Segments for any given batch offset
-  const buildSegmentsForBatch = useCallback(
-    (startIdx) => {
-      if (!orders || orders.length === 0) return { segments: [], stops: [], fullWaypoints: [] };
+  // Pure trip builder taking an explicit layout snapshot so active workers never teleport on swap/layout change
+  const buildTripSnapshot = useCallback(
+    (startIdx, prodToSlotMap, bSize, orderList) => {
+      if (!orderList || orderList.length === 0 || !prodToSlotMap) {
+        return { segments: [], stops: [], fullWaypoints: [] };
+      }
 
-      const batchOrders = orders.slice(startIdx, Math.min(startIdx + batchSize, orders.length));
-      const activeProdToSlot = activeLayoutView === 'BASELINE' ? baselineProdToSlot : customProdToSlot;
+      const batchOrders = orderList.slice(startIdx, Math.min(startIdx + bSize, orderList.length));
       const uniqueSlotMap = new Map();
 
       for (const ord of batchOrders) {
         for (const line of ord.lines) {
-          const sId = activeProdToSlot.get(line.stock_code);
+          const sId = prodToSlotMap.get(line.stock_code);
           if (sId !== undefined) {
             const slot = slotsWithDistances.find((s) => s.slotId === sId);
             if (slot) {
@@ -1309,7 +1522,7 @@ export default function App() {
 
       const rawStops = Array.from(uniqueSlotMap.values());
       const orderedStops =
-        batchSize > 1 ? solveNearestNeighborTSP(DOCK_COORD, rawStops, getCachedDistance) : rawStops;
+        bSize > 1 ? solveNearestNeighborTSP(DOCK_COORD, rawStops, getCachedDistance) : rawStops;
       const stopsWithNum = orderedStops.map((s, idx) => ({ ...s, stopNumber: idx + 1 }));
 
       const segments = [];
@@ -1358,18 +1571,51 @@ export default function App() {
 
       return { segments, stops: stopsWithNum, fullWaypoints };
     },
-    [orders, batchSize, activeLayoutView, baselineProdToSlot, customProdToSlot, slotsWithDistances]
+    [slotsWithDistances]
   );
 
-  // Pre-generate trip routes for active fleet members
-  const fleetTrips = useMemo(() => {
-    const trips = {};
+  // Snapshotted trips currently executed by active fleet workers (updated per-worker only on trip completion or explicit reset)
+  const [fleetTrips, setFleetTrips] = useState({});
+  const fleetTripsRef = useRef({});
+  const batchStartsRef = useRef({ 0: 0, 1: 3, 2: 6 });
+  const latestSnapshotParamsRef = useRef({
+    orders: [],
+    batchSize: 3,
+    fleetSize: 1,
+    activeLayoutView: 'CUSTOM',
+    baselineProdToSlot: new Map(),
+    customProdToSlot: new Map(),
+  });
+
+  useEffect(() => {
+    fleetTripsRef.current = fleetTrips;
+  }, [fleetTrips]);
+
+  useEffect(() => {
+    latestSnapshotParamsRef.current = {
+      orders,
+      batchSize,
+      fleetSize,
+      activeLayoutView,
+      baselineProdToSlot,
+      customProdToSlot,
+    };
+  }, [orders, batchSize, fleetSize, activeLayoutView, baselineProdToSlot, customProdToSlot]);
+
+  // Seed initial snapshotted trips once orders & baseline/custom maps load
+  useEffect(() => {
+    if (!dataLoaded || orders.length === 0) return;
+    if (Object.keys(fleetTripsRef.current).length > 0) return;
+    const activeMap = activeLayoutView === 'BASELINE' ? baselineProdToSlot : customProdToSlot;
+    const seeded = {};
     for (let i = 0; i < fleetSize; i++) {
-      const startIdx = (pickerStates[i]?.batchStart ?? i * batchSize) % (orders.length || 1);
-      trips[i] = buildSegmentsForBatch(startIdx);
+      const startIdx = (i * batchSize) % orders.length;
+      batchStartsRef.current[i] = startIdx;
+      seeded[i] = buildTripSnapshot(startIdx, activeMap, batchSize, orders);
     }
-    return trips;
-  }, [fleetSize, pickerStates, buildSegmentsForBatch, orders.length, batchSize]);
+    fleetTripsRef.current = seeded;
+    setFleetTrips(seeded);
+  }, [dataLoaded, orders, fleetSize, batchSize, activeLayoutView, baselineProdToSlot, customProdToSlot, buildTripSnapshot]);
 
   // Congestion event handler
   const handleCongestionEvent = useCallback((_wId) => {
@@ -1395,10 +1641,15 @@ export default function App() {
     }));
   }, []);
 
-  // Trip complete handler
+  // Trip complete handler: snapshots latest layout ONLY for this worker's next trip (no teleporting)
   const handleTripComplete = useCallback(
     (wId) => {
-      const trip = fleetTrips[wId];
+      const snap = latestSnapshotParamsRef.current;
+      const curOrders = snap.orders;
+      const curBatchSize = snap.batchSize;
+      const curFleetSize = snap.fleetSize;
+      const trip = fleetTripsRef.current[wId];
+
       let dist = 0;
       if (trip && trip.segments) {
         trip.segments.forEach((seg) => {
@@ -1408,33 +1659,65 @@ export default function App() {
 
       setLiveStats((prev) => ({
         tripsCompleted: prev.tripsCompleted + 1,
-        ordersProcessed: prev.ordersProcessed + batchSize,
+        ordersProcessed: prev.ordersProcessed + curBatchSize,
         distanceWalkedM: prev.distanceWalkedM + dist,
       }));
 
-      // Pull next batch from parallel sequence
-      setPickerStates((prev) => {
-        const nextStart = (prev[wId].batchStart + fleetSize * batchSize) % (orders.length || 1);
-        return {
-          ...prev,
-          [wId]: { batchStart: nextStart, segIdx: 0, carriedBoxes: 0 },
-        };
+      const prevStart = batchStartsRef.current[wId] ?? wId * curBatchSize;
+      const nextStart = curOrders.length > 0 ? (prevStart + curFleetSize * curBatchSize) % curOrders.length : 0;
+      batchStartsRef.current[wId] = nextStart;
+
+      const latestProdMap =
+        snap.activeLayoutView === 'BASELINE' ? snap.baselineProdToSlot : snap.customProdToSlot;
+      const nextTrip = buildTripSnapshot(nextStart, latestProdMap, curBatchSize, curOrders);
+
+      setPickerStates((prev) => ({
+        ...prev,
+        [wId]: { batchStart: nextStart, segIdx: 0, carriedBoxes: 0 },
+      }));
+      setFleetTrips((prev) => {
+        const updated = { ...prev, [wId]: nextTrip };
+        fleetTripsRef.current = updated;
+        return updated;
       });
     },
-    [fleetTrips, batchSize, fleetSize, orders.length]
+    [buildTripSnapshot]
   );
 
-  const resetSimulation = useCallback(() => {
-    setPickerStates({
-      0: { batchStart: 0, segIdx: 0, carriedBoxes: 0 },
-      1: { batchStart: batchSize, segIdx: 0, carriedBoxes: 0 },
-      2: { batchStart: batchSize * 2, segIdx: 0, carriedBoxes: 0 },
-    });
-    setLiveStats({ tripsCompleted: 0, ordersProcessed: 0, distanceWalkedM: 0 });
-    setCongestionStats({ eventsCount: 0, totalDelaySec: 0 });
-  }, [batchSize]);
+  const resetSimulation = useCallback(
+    (nextFleetSize = fleetSize, nextBatchSize = batchSize) => {
+      const snap = latestSnapshotParamsRef.current;
+      const curOrders = snap.orders;
+      const activeMap =
+        snap.activeLayoutView === 'BASELINE' ? snap.baselineProdToSlot : snap.customProdToSlot;
 
-  // Slot swap handler (Preserving 100% of game mode)
+      const s0 = 0;
+      const s1 = curOrders.length > 0 ? nextBatchSize % curOrders.length : nextBatchSize;
+      const s2 = curOrders.length > 0 ? (nextBatchSize * 2) % curOrders.length : nextBatchSize * 2;
+      batchStartsRef.current = { 0: s0, 1: s1, 2: s2 };
+
+      setPickerStates({
+        0: { batchStart: s0, segIdx: 0, carriedBoxes: 0 },
+        1: { batchStart: s1, segIdx: 0, carriedBoxes: 0 },
+        2: { batchStart: s2, segIdx: 0, carriedBoxes: 0 },
+      });
+
+      const rebuilt = {};
+      if (curOrders.length > 0) {
+        for (let i = 0; i < nextFleetSize; i++) {
+          rebuilt[i] = buildTripSnapshot(batchStartsRef.current[i], activeMap, nextBatchSize, curOrders);
+        }
+      }
+      fleetTripsRef.current = rebuilt;
+      setFleetTrips(rebuilt);
+      setLiveStats({ tripsCompleted: 0, ordersProcessed: 0, distanceWalkedM: 0 });
+      setCongestionStats({ eventsCount: 0, totalDelaySec: 0 });
+    },
+    [fleetSize, batchSize, buildTripSnapshot]
+  );
+
+  // Slot swap handler wired to 2D SlottingMiniMap: updates 3D racks & benchmark immediately,
+  // while active workers finish their current snapshotted trip cleanly without teleporting
   const handleSlotSelect = useCallback(
     (slotId) => {
       if (activeLayoutView !== 'CUSTOM') {
@@ -1461,24 +1744,21 @@ export default function App() {
         const prodB = customLayout[slotId];
         setSwapFeedback({
           type: 'success',
-          text: `Swapped Slot #${selectedSlotId} (${prodA?.stock_code || 'Empty'}) with Slot #${slotId} (${prodB?.stock_code || 'Empty'})!`,
+          text: `Swapped Slot #${selectedSlotId} (${prodA?.stock_code || 'Empty'}) with Slot #${slotId} (${prodB?.stock_code || 'Empty'})! Active trips finish before switching.`,
         });
         setSelectedSlotId(null);
         setTimeout(() => setSwapFeedback(null), 3500);
-
-        resetSimulation();
       }
     },
-    [activeLayoutView, selectedSlotId, customLayout, resetSimulation]
+    [activeLayoutView, selectedSlotId, customLayout]
   );
 
   const handleResetToBaseline = useCallback(() => {
     setCustomLayout({ ...baselineLayout });
     setSelectedSlotId(null);
-    setSwapFeedback({ type: 'info', text: 'Reset custom layout to Optimal Baseline!' });
-    resetSimulation();
+    setSwapFeedback({ type: 'info', text: 'Reset custom layout to Optimal Baseline (applies on next trip)!' });
     setTimeout(() => setSwapFeedback(null), 3000);
-  }, [baselineLayout, resetSimulation]);
+  }, [baselineLayout]);
 
   const handleRandomizeLayout = useCallback(() => {
     const slotKeys = Object.keys(customLayout);
@@ -1493,10 +1773,9 @@ export default function App() {
     });
     setCustomLayout(randomized);
     setSelectedSlotId(null);
-    setSwapFeedback({ type: 'info', text: 'Randomized rack layout (Simulating chaotic warehouse)!' });
-    resetSimulation();
+    setSwapFeedback({ type: 'info', text: 'Randomized rack layout (applies on each worker next trip)!' });
     setTimeout(() => setSwapFeedback(null), 3000);
-  }, [customLayout, resetSimulation]);
+  }, [customLayout]);
 
   const handleInvertLayout = useCallback(() => {
     const sortedSlots = [...slotsWithDistances].sort((a, b) => b.dockDistance - a.dockDistance);
@@ -1508,10 +1787,44 @@ export default function App() {
     });
     setCustomLayout(inverted);
     setSelectedSlotId(null);
-    setSwapFeedback({ type: 'warning', text: 'Inverted layout: Fastest items placed furthest away!' });
-    resetSimulation();
+    setSwapFeedback({ type: 'warning', text: 'Inverted layout (applies on each worker next trip)!' });
     setTimeout(() => setSwapFeedback(null), 3000);
-  }, [slotsWithDistances, products, resetSimulation]);
+  }, [slotsWithDistances, products]);
+
+  const handleCanvasPointerDown = useCallback(
+    (e) => {
+      if (e.button !== 0 || miniMapExpanded) return;
+      freelookRef.current.dragging = true;
+      freelookRef.current.lastX = e.clientX;
+      freelookRef.current.lastY = e.clientY;
+    },
+    [miniMapExpanded]
+  );
+
+  const handleCanvasPointerMove = useCallback(
+    (e) => {
+      if (miniMapExpanded) {
+        freelookRef.current.dragging = false;
+        return;
+      }
+      const fl = freelookRef.current;
+      if (!fl.dragging) return;
+      const dx = e.clientX - fl.lastX;
+      const dy = e.clientY - fl.lastY;
+      fl.lastX = e.clientX;
+      fl.lastY = e.clientY;
+      const maxYaw = THREE.MathUtils.degToRad(viewMode === 'TPV' ? 180 : 60);
+      const minPitch = THREE.MathUtils.degToRad(viewMode === 'TPV' ? -35 : -45);
+      const maxPitch = THREE.MathUtils.degToRad(viewMode === 'TPV' ? 35 : 65);
+      fl.yaw = THREE.MathUtils.clamp(fl.yaw - dx * 0.006, -maxYaw, maxYaw);
+      fl.pitch = THREE.MathUtils.clamp(fl.pitch - dy * 0.0045, minPitch, maxPitch);
+    },
+    [viewMode, miniMapExpanded]
+  );
+
+  const handleCanvasPointerRelease = useCallback(() => {
+    freelookRef.current.dragging = false;
+  }, []);
 
   const activeLayoutMap = activeLayoutView === 'BASELINE' ? baselineLayout : customLayout;
 
@@ -1529,96 +1842,147 @@ export default function App() {
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-[#050508] select-none">
       {/* ====================================================
-          1. 3D CANVAS SCENE: BLACK VOID + WHITE ARCHITECTURE
+          1. 3D CANVAS SCENE: FIRST / THIRD PERSON WAREHOUSE
       ==================================================== */}
-      <Canvas
-        shadows
-        camera={{ position: [0, 32, 38], fov: 45 }}
-        className="w-full h-full"
+      <div
+        className="relative z-0 w-full h-full touch-none cursor-grab active:cursor-grabbing"
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={handleCanvasPointerRelease}
+        onPointerLeave={handleCanvasPointerRelease}
+        onPointerCancel={handleCanvasPointerRelease}
       >
-        {/* Black Void Scene Atmosphere & Fog */}
-        <color attach="background" args={['#050508']} />
-        <fog attach="fog" args={['#050508', 45, 115]} />
+        <Canvas
+          dpr={[1, 1.5]}
+          shadows
+          gl={{
+            antialias: true,
+            toneMapping: THREE.ACESFilmicToneMapping,
+            toneMappingExposure: 1.05,
+          }}
+          camera={{ position: [0, 1.56, -11], fov: 65, near: 0.08, far: 140 }}
+          className="w-full h-full"
+        >
+          {/* Black Void Scene Atmosphere & Fog */}
+          <color attach="background" args={['#050508']} />
+          <fog attach="fog" args={['#050508', 50, 125]} />
 
-        <ambientLight intensity={0.7} />
-        <directionalLight
-          position={[20, 40, 20]}
-          intensity={1.3}
-          castShadow
-          shadow-mapSize={[2048, 2048]}
-        />
-        <pointLight position={[0, 20, 0]} intensity={0.6} />
+          {/* HDRI IBL, Key/Fill Directional Lighting & Toggleable N8AO + Bloom */}
+          <WarehouseLightingAndPost highGraphics={highGraphics} />
 
-        {/* Crisp White Architectural Building & Perimeter Trusses */}
-        <ArchitecturalWarehouse textures={textures} />
-
-        {/* Upgraded Packing & Dispatch Dock */}
-        <UpgradedPackingDock textures={textures} />
-
-        {/* 100 Storage Racks with Wooden Pallets & Cardboard Textures */}
-        {slotsWithDistances.map((slot) => {
-          const prod = activeLayoutMap[slot.slotId];
-          const isSelected = selectedSlotId === slot.slotId;
-          return (
-            <StorageRack
-              key={slot.slotId}
-              slot={slot}
-              product={prod}
-              isSelected={isSelected}
-              isSwapTarget={selectedSlotId !== null && !isSelected}
-              textures={textures}
-              onSelect={handleSlotSelect}
-              onHover={(_, p) => setHoveredProduct(p)}
-            />
-          );
-        })}
-
-        {/* Numbered Floating Badges for Worker 0's active batch */}
-        {fleetTrips[0] && (
-          <BatchTargetMarkers
-            stops={fleetTrips[0].stops}
-            currentSegmentIdx={pickerStates[0]?.segIdx || 0}
+          {/* Industrial Architectural Shell, PBR Concrete Floor & High-Bay LEDs */}
+          <WarehouseShell
+            GRID_W={GRID_W}
+            GRID_H={GRID_H}
+            CELL_SIZE={CELL_SIZE}
+            DOCK_COORD={DOCK_COORD}
+            gridToWorld={gridToWorld}
           />
-        )}
 
-        {/* Color-Coded Continuous Floor Path Ribbons for Each Active Picker */}
-        {Array.from({ length: fleetSize }).map((_, i) => {
-          const trip = fleetTrips[i];
-          if (!trip || !trip.fullWaypoints) return null;
-          return (
-            <PickerPathRibbon
-              key={i}
-              waypoints={trip.fullWaypoints}
-              color={workerConfigs[i].ribbonColor}
+          {/* Instanced Perimeter Staging Pallets, Crates, Safety Barriers & Roll-Up Dock Doors */}
+          <WarehouseProps
+            GRID_W={GRID_W}
+            GRID_H={GRID_H}
+            CELL_SIZE={CELL_SIZE}
+            DOCK_COORD={DOCK_COORD}
+            gridToWorld={gridToWorld}
+          />
+
+          {/* Upgraded Packing & Dispatch Dock */}
+          <UpgradedPackingDock textures={textures} />
+
+          {/* 100 Instanced SimReady Storage Racks, Pallets, Boxes, Crates & Velocity LEDs */}
+          <InstancedWarehouseRacks
+            slots={slotsWithDistances}
+            activeLayoutMap={activeLayoutMap}
+            selectedSlotId={selectedSlotId}
+            gridToWorld={gridToWorld}
+            getVelocityLEDColor={getVelocityLEDColor}
+            activeBatchStops={fleetTrips[activeFpvWorkerId]?.stops || []}
+          />
+
+          {/* Numbered Floating Badges for active worker's batch */}
+          {fleetTrips[activeFpvWorkerId] && (
+            <BatchTargetMarkers
+              stops={fleetTrips[activeFpvWorkerId].stops}
+              currentSegmentIdx={pickerStates[activeFpvWorkerId]?.segIdx || 0}
             />
-          );
-        })}
+          )}
 
-        {/* Articulated Multi-Picker Fleet with Aisle Congestion State Machine */}
-        {Array.from({ length: fleetSize }).map((_, i) => {
-          const trip = fleetTrips[i];
-          return (
-            <ArticulatedPickerUnit
-              key={i}
-              workerId={i}
-              vestColor={workerConfigs[i].vestColor}
-              segments={trip?.segments || []}
-              currentSegmentIdx={pickerStates[i]?.segIdx || 0}
-              isPlaying={isPlaying}
-              simSpeed={simSpeed}
-              carriedBoxCount={pickerStates[i]?.carriedBoxes || 0}
-              textures={textures}
-              otherPickersRef={otherPickersRef}
-              onSegmentComplete={handleSegmentComplete}
-              onTripComplete={handleTripComplete}
-              onPickAction={handlePickAction}
-              onCongestionEvent={handleCongestionEvent}
-            />
-          );
-        })}
+          {/* Color-Coded Continuous Floor Path Ribbons for Each Active Picker */}
+          {Array.from({ length: fleetSize }).map((_, i) => {
+            const trip = fleetTrips[i];
+            if (!trip || !trip.fullWaypoints) return null;
+            return (
+              <PickerPathRibbon
+                key={i}
+                waypoints={trip.fullWaypoints}
+                color={workerConfigs[i].ribbonColor}
+              />
+            );
+          })}
 
-        <CameraController cameraMode={cameraMode} focusPos={[0, 0, 0]} />
-      </Canvas>
+          {/* Quaternius CC0 Animated Pickers (Male/Female alternation) + Procedural Fallback */}
+          {Array.from({ length: fleetSize }).map((_, i) => {
+            const trip = fleetTrips[i];
+            const isFpv = i === activeFpvWorkerId;
+            const fallbackNode = (
+              <ArticulatedPickerUnit
+                workerId={i}
+                vestColor={workerConfigs[i].vestColor}
+                segments={trip?.segments || []}
+                currentSegmentIdx={pickerStates[i]?.segIdx || 0}
+                isPlaying={isPlaying}
+                speedRef={speedRef}
+                carriedBoxCount={pickerStates[i]?.carriedBoxes || 0}
+                textures={textures}
+                otherPickersRef={otherPickersRef}
+                fpvStateRef={fpvStateRef}
+                isFpvActive={isFpv}
+                onSegmentComplete={handleSegmentComplete}
+                onTripComplete={handleTripComplete}
+                onPickAction={handlePickAction}
+                onCongestionEvent={handleCongestionEvent}
+              />
+            );
+
+            return (
+              <QuaterniusWorker
+                key={i}
+                workerId={i}
+                variant={i % 2 === 0 ? 'male' : 'female'}
+                vestColor={workerConfigs[i].vestColor}
+                segments={trip?.segments || []}
+                currentSegmentIdx={pickerStates[i]?.segIdx || 0}
+                isPlaying={isPlaying}
+                speedRef={speedRef}
+                carriedBoxCount={pickerStates[i]?.carriedBoxes || 0}
+                textures={textures}
+                otherPickersRef={otherPickersRef}
+                fpvStateRef={fpvStateRef}
+                isFpvActive={isFpv}
+                viewMode={viewMode}
+                pickerSpeed={PICKER_SPEED}
+                gridToWorld={gridToWorld}
+                dockCoord={DOCK_COORD}
+                cellSize={CELL_SIZE}
+                onSegmentComplete={handleSegmentComplete}
+                onTripComplete={handleTripComplete}
+                onPickAction={handlePickAction}
+                onCongestionEvent={handleCongestionEvent}
+                onLocomotionStateChange={handleLocomotionStateChange}
+                fallback={fallbackNode}
+              />
+            );
+          })}
+
+          <FollowerCameraRig
+            viewMode={viewMode}
+            fpvStateRef={fpvStateRef}
+            freelookRef={freelookRef}
+          />
+        </Canvas>
+      </div>
 
       {/* ====================================================
           2. TOAST NOTIFICATION
@@ -1649,8 +2013,10 @@ export default function App() {
           <span className="text-xs font-black tracking-wide text-white">NEXAI TWIN</span>
           <div className="h-4 w-px bg-slate-700 mx-1" />
           <button
+            type="button"
+            aria-pressed={activeLayoutView === 'CUSTOM'}
             onClick={() => setActiveLayoutView((v) => (v === 'BASELINE' ? 'CUSTOM' : 'BASELINE'))}
-            className={`px-2 py-0.5 rounded text-[10px] font-bold transition flex items-center gap-1.5 ${
+            className={`px-2 py-0.5 rounded text-[10px] font-bold transition flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               activeLayoutView === 'BASELINE'
                 ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                 : 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
@@ -1671,11 +2037,13 @@ export default function App() {
           {[1, 2, 3].map((num) => (
             <button
               key={num}
+              type="button"
+              aria-pressed={fleetSize === num}
               onClick={() => {
                 setFleetSize(num);
-                resetSimulation();
+                resetSimulation(num, batchSize);
               }}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
+              className={`px-2 py-0.5 rounded text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                 fleetSize === num ? 'bg-emerald-600 text-white shadow' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -1694,11 +2062,13 @@ export default function App() {
           ].map(({ size, label }) => (
             <button
               key={size}
+              type="button"
+              aria-pressed={batchSize === size}
               onClick={() => {
                 setBatchSize(size);
-                resetSimulation();
+                resetSimulation(fleetSize, size);
               }}
-              className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
+              className={`px-2 py-0.5 rounded text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${
                 batchSize === size ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'
               }`}
             >
@@ -1707,102 +2077,109 @@ export default function App() {
           ))}
         </div>
 
-        {/* Play/Pause & Speed */}
-        <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
-          <button
-            onClick={() => setIsPlaying(!isPlaying)}
-            className={`px-2 py-0.5 rounded text-[10px] font-bold transition ${
-              isPlaying ? 'bg-amber-600/90 text-white' : 'bg-emerald-600/90 text-white'
-            }`}
-          >
-            {isPlaying ? '⏸' : '▶'}
-          </button>
-          {[1, 5, 10, 25].map((spd) => (
+        {/* Play/Pause, FPV/TPV (V) Toggle, Hold-ArrowRight 2x Pill & Graphics Toggle */}
+        <div className="flex items-center gap-1.5 pointer-events-auto flex-wrap justify-end">
+          {/* Play/Pause & 1x/2x Speed Indicator */}
+          <div className="flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl">
             <button
-              key={spd}
-              onClick={() => setSimSpeed(spd)}
-              className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition ${
-                simSpeed === spd ? 'bg-sky-500 text-white' : 'text-slate-400 hover:text-white'
+              type="button"
+              aria-pressed={isPlaying}
+              aria-label={isPlaying ? 'Pause simulation' : 'Play simulation'}
+              onClick={() => setIsPlaying(!isPlaying)}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                isPlaying ? 'bg-amber-600/90 text-white' : 'bg-emerald-600/90 text-white'
               }`}
             >
-              {`${spd}x`}
+              {isPlaying ? '⏸' : '▶'}
             </button>
-          ))}
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold transition select-none ${
+                isFastForward
+                  ? 'bg-amber-500 text-slate-950 shadow animate-pulse'
+                  : 'bg-slate-800/80 text-slate-300'
+              }`}
+            >
+              {isFastForward ? '2x ⏩' : '1x (Hold → for 2x)'}
+            </span>
+          </div>
+
+          {/* View Mode Toggle: FPV / TPV (V) */}
+          <button
+            type="button"
+            aria-pressed={viewMode === 'TPV'}
+            onClick={() => setViewMode((v) => (v === 'FPV' ? 'TPV' : 'FPV'))}
+            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              viewMode === 'FPV'
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/30'
+                : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50 hover:bg-indigo-500/30'
+            }`}
+          >
+            {`View: ${viewMode} (V)`}
+          </button>
+
+          {/* Avatar Switcher (only shown when fleetSize > 1) */}
+          {fleetSize > 1 && (
+            <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl">
+              {Array.from({ length: fleetSize }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  aria-pressed={activeFpvWorkerId === idx}
+                  onClick={() => setSelectedFpvWorkerId(idx)}
+                  className={`px-2 py-0.5 rounded text-[10px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                    activeFpvWorkerId === idx
+                      ? 'bg-sky-600 text-white shadow'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {`Worker ${idx + 1}`}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            aria-pressed={highGraphics}
+            onClick={() => setHighGraphics((prev) => !prev)}
+            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
+              highGraphics
+                ? 'bg-sky-500/20 text-sky-300 border-sky-500/50 hover:bg-sky-500/30'
+                : 'bg-slate-900/90 text-slate-300 border-slate-700/60 hover:text-white'
+            }`}
+          >
+            {`Graphics: ${highGraphics ? 'High' : 'Performance'}`}
+          </button>
         </div>
       </header>
 
       {/* ====================================================
-          4. LEFT COLLAPSIBLE PANEL (SLOTTING & CONTROLS)
+          4. LEFT COLLAPSIBLE PANEL (SLOTTING & CONTROLS - COLLAPSED BY DEFAULT)
       ==================================================== */}
       <div className="absolute top-16 left-4 z-20 pointer-events-none">
         {leftPanelOpen ? (
           <aside className="w-72 bg-slate-900/90 backdrop-blur-md p-3.5 rounded-2xl border border-slate-700/60 shadow-2xl pointer-events-auto space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
-                <span>⚙️</span> Controls & Camera
+                <span>⚙️</span> Controls & Presets
               </span>
               <button
+                type="button"
+                aria-label="Collapse controls panel"
                 onClick={() => setLeftPanelOpen(false)}
-                className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-slate-800"
+                className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 ✕
               </button>
             </div>
 
-            {/* Camera Views */}
-            <div className="space-y-1">
-              <div className="text-[10px] font-semibold text-slate-400 uppercase">Camera View</div>
-              <div className="grid grid-cols-3 gap-1">
-                <button
-                  onClick={() => setCameraMode('PERSPECTIVE')}
-                  className={`py-1 text-[10px] font-semibold rounded-lg transition ${
-                    cameraMode === 'PERSPECTIVE' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Isometric
-                </button>
-                <button
-                  onClick={() => setCameraMode('TOP')}
-                  className={`py-1 text-[10px] font-semibold rounded-lg transition ${
-                    cameraMode === 'TOP' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Top-Down
-                </button>
-                <button
-                  onClick={() => setCameraMode('FOLLOW')}
-                  className={`py-1 text-[10px] font-semibold rounded-lg transition ${
-                    cameraMode === 'FOLLOW' ? 'bg-sky-600 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
-                  }`}
-                >
-                  Follow AGV
-                </button>
+            {/* Freelook & Shortcut Hints */}
+            <div className="p-2 rounded-xl text-[11px] bg-slate-950/70 border border-slate-800 text-slate-300 space-y-1">
+              <div>Drag canvas: Freelook (auto-centers)</div>
+              <div>
+                Hold <kbd className="px-1 bg-slate-800 rounded text-amber-300">→</kbd>: 2x speed •{' '}
+                <kbd className="px-1 bg-slate-800 rounded text-sky-300">V</kbd>: FPV/TPV
               </div>
-            </div>
-
-            {/* Click-to-Swap Banner */}
-            <div
-              className={`p-2 rounded-xl text-xs border transition ${
-                selectedSlotId !== null
-                  ? 'bg-sky-950/80 border-sky-400 text-sky-200 animate-pulse'
-                  : 'bg-slate-950/70 border-slate-800 text-slate-400'
-              }`}
-            >
-              {selectedSlotId !== null ? (
-                <div className="flex justify-between items-center">
-                  <span>
-                    Slot <strong>#{selectedSlotId}</strong> selected — click rack to swap!
-                  </span>
-                  <button
-                    onClick={() => setSelectedSlotId(null)}
-                    className="text-red-400 hover:underline text-[10px] font-bold"
-                  >
-                    Cancel
-                  </button>
-                </div>
-              ) : (
-                <span>Click any rack to select, then click another to swap product slots.</span>
-              )}
             </div>
 
             {/* Layout Presets */}
@@ -1810,20 +2187,23 @@ export default function App() {
               <div className="text-[10px] font-semibold text-slate-400 uppercase">Layout Presets</div>
               <div className="grid grid-cols-3 gap-1">
                 <button
+                  type="button"
                   onClick={handleResetToBaseline}
-                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   Optimal
                 </button>
                 <button
+                  type="button"
                   onClick={handleRandomizeLayout}
-                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   Randomize
                 </button>
                 <button
+                  type="button"
                   onClick={handleInvertLayout}
-                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700"
+                  className="py-1 text-[10px] font-bold rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
                 >
                   Invert
                 </button>
@@ -1850,8 +2230,9 @@ export default function App() {
           </aside>
         ) : (
           <button
+            type="button"
             onClick={() => setLeftPanelOpen(true)}
-            className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white"
+            className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             ⚙️ Controls
           </button>
@@ -1869,8 +2250,10 @@ export default function App() {
                 <span>⚡</span> Full Month Benchmark (1,367 Orders)
               </span>
               <button
+                type="button"
+                aria-label="Collapse telemetry panel"
                 onClick={() => setRightPanelOpen(false)}
-                className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-slate-800"
+                className="text-slate-400 hover:text-white text-xs px-1.5 py-0.5 rounded hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
               >
                 ✕
               </button>
@@ -1990,23 +2373,10 @@ export default function App() {
                 })}
               </div>
             </div>
-
-            {/* Hovered Product Card */}
-            {hoveredProduct && (
-              <div className="p-2 bg-slate-950/90 border border-sky-500/30 rounded-lg text-xs space-y-0.5">
-                <div className="flex justify-between font-bold text-sky-300">
-                  <span>{hoveredProduct.stock_code}</span>
-                  <span className="text-[10px] text-slate-400">{`Rank #${hoveredProduct.rank}`}</span>
-                </div>
-                <div className="text-[10px] text-slate-300 truncate">{hoveredProduct.description}</div>
-                <div className="text-[10px] text-slate-400">
-                  {`Picks: ${hoveredProduct.pick_frequency} • Qty: ${hoveredProduct.total_quantity_picked}`}
-                </div>
-              </div>
-            )}
           </aside>
         ) : (
           <button
+            type="button"
             onClick={() => setRightPanelOpen(true)}
             className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white"
           >
@@ -2014,6 +2384,83 @@ export default function App() {
           </button>
         )}
       </div>
+
+      {/* ====================================================
+          6. PHASE 5: 2D SLOTTING MINI-MAP (BOTTOM-LEFT)
+      ==================================================== */}
+      {dataLoaded && (
+        <SlottingMiniMap
+          gridW={GRID_W}
+          gridH={GRID_H}
+          dockCoord={DOCK_COORD}
+          slots={slotsWithDistances}
+          activeLayoutMap={activeLayoutMap}
+          activeLayoutView={activeLayoutView}
+          selectedSlotId={selectedSlotId}
+          hoveredSlotId={hoveredSlotId}
+          isExpanded={miniMapExpanded}
+          onToggleExpand={() => setMiniMapExpanded((prev) => !prev)}
+          onSlotClick={handleSlotSelect}
+          onSlotHover={setHoveredSlotId}
+          onCancelSelection={() => setSelectedSlotId(null)}
+          fleetSize={fleetSize}
+          activeWorkerId={activeFpvWorkerId}
+          viewMode={viewMode}
+          workerConfigs={workerConfigs}
+          fleetTripsRef={fleetTripsRef}
+          otherPickersRef={otherPickersRef}
+          fpvStateRef={fpvStateRef}
+          freelookRef={freelookRef}
+          overlayHz={18}
+        />
+      )}
+
+      {/* ====================================================
+          7. COMPACT LOCOMOTION DEBUG LABEL (GATED BEHIND ?debug=1)
+      ==================================================== */}
+      {showLocomotionDebug && (
+        <div
+          data-testid="locomotion-debug"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-slate-950/88 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-700/60 shadow-2xl text-[10px] font-mono text-slate-200 max-w-md"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-slate-400 uppercase font-sans font-bold tracking-wider">
+              {`W${locomotionDebug.workerId + 1}`}
+            </span>
+            <span
+              data-testid="locomotion-state"
+              className={`px-1.5 py-0.5 rounded font-bold ${
+                locomotionDebug.state === 'PLACE'
+                  ? 'bg-emerald-500/25 text-emerald-300 border border-emerald-500/40'
+                  : locomotionDebug.state === 'TURN_TO_SHELF' || locomotionDebug.state === 'TURN_BACK'
+                  ? 'bg-amber-500/25 text-amber-300 border border-amber-500/40'
+                  : locomotionDebug.state === 'SLOW_DOWN' || locomotionDebug.state === 'SPEED_UP'
+                  ? 'bg-sky-500/25 text-sky-300 border border-sky-500/40'
+                  : 'bg-slate-800 text-slate-100 border border-slate-700'
+              }`}
+            >
+              {locomotionDebug.state}
+            </span>
+            <span data-testid="locomotion-clip" className="text-indigo-300 font-semibold">
+              {locomotionDebug.clipName}
+            </span>
+            <span className="text-slate-600">•</span>
+            <span ref={debugSpeedDomRef} data-testid="locomotion-speed" className="text-cyan-300">
+              0.00 m/s
+            </span>
+            <span className="text-slate-600">•</span>
+            <span ref={debugIkDomRef} data-testid="locomotion-ik" className="text-fuchsia-300">
+              IK 1.00
+            </span>
+          </div>
+          <div
+            data-testid="locomotion-trail"
+            className="mt-1 text-[9px] text-slate-400 truncate"
+          >
+            {locomotionDebug.history.join(' → ')}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
