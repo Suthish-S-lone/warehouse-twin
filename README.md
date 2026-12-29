@@ -15,7 +15,7 @@
 ## Submission & Project Links
 
 - **GitHub Repository:** [https://github.com/Suthish-S-lone/warehouse-twin](https://github.com/Suthish-S-lone/warehouse-twin)
-- **Live Deployment:** `https://warehouse-twin.vercel.app` *(Planned Vercel URL — root deployment preconfigured via [`vercel.json`](./vercel.json))*
+- **Live Deployment:** `https://warehouse-twin-warehouse-573c.vercel.app` *(Vercel Project: `warehouse-twin`, Root Directory: `3d-frontend`)*
 - **Engineering Log:** [`DEV_LOG.md`](./DEV_LOG.md)
 - **Asset & Dataset Licenses:** [`CREDITS.md`](./CREDITS.md)
 
@@ -61,7 +61,6 @@ nexai-warehouse-twin/
 ├── README.md
 ├── DEV_LOG.md
 ├── CREDITS.md
-├── vercel.json                        # Root-to-3d-frontend Vercel Vite build config
 ├── .gitignore
 ├── .env.example
 ├── data-pipeline/
@@ -164,7 +163,7 @@ python data-pipeline/prepare_worker_assets.py
 ```
 
 ### Vercel Deployment & Environment Configuration
-- **Zero-Config Root Import:** [`vercel.json`](./vercel.json) configures Vercel (`framework: "vite"`) to install dependencies (`npm --prefix 3d-frontend install`), run `npm --prefix 3d-frontend run build`, and serve `3d-frontend/dist` directly from the repository root.
+- **Project Settings:** Set Vercel **Root Directory** to `3d-frontend` with Framework Preset **Vite** (Node.js `24.x`, Build Command `npm run build`, Output Directory `dist`). Root `vercel.json` with `--prefix 3d-frontend` must not be used alongside `Root Directory = 3d-frontend` because Vercel runs the command from `/vercel/build/3d-frontend`.
 - **Environment Variables:** All Vite & data-pipeline constants have safe built-in defaults; see [`.env.example`](./.env.example) if overriding local ports, paths, or physics constants.
 
 ---
