@@ -15,7 +15,8 @@ import { SlottingMiniMap } from './components/SlottingMiniMap';
 // ==========================================
 // 1. WAREHOUSE GRID CONSTANTS & GEOMETRY
 // ==========================================
-const GRID_W = 22; // X: 0 to 21
+const GRID_W = 22;
+const EMPTY_BATCH_STOPS = []; // X: 0 to 21
 const GRID_H = 16; // Y: 0 to 15
 const CELL_SIZE = 2.2; // Spatial visual scale multiplier for spacious 2-lane aisles
 const DOCK_COORD = { x: 10, y: 1 }; // Front center packing dock node
@@ -517,8 +518,50 @@ function PickerPathRibbon({ waypoints, color = '#10b981' }) {
 // Numbered floating stop markers for active batch (1 instancedMesh + lightweight Html pills)
 const MAX_BATCH_MARKERS = 64;
 
+function createBatchBadgeAtlasTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, 512, 256);
+
+  for (let idx = 0; idx < 32; idx++) {
+    const col = idx % 8;
+    const row = Math.floor(idx / 8);
+    const cx = col * 64 + 32;
+    const cy = row * 64 + 32;
+    const numStr = String(idx + 1);
+
+    // Red channel = tinted pill background, Green channel = crisp white ring + label mask
+    ctx.beginPath();
+    ctx.arc(cx, cy, 27, 0, Math.PI * 2);
+    ctx.fillStyle = '#ff0000';
+    ctx.fill();
+
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = numStr.length >= 2 ? '900 22px system-ui, sans-serif' : '900 27px system-ui, sans-serif';
+    ctx.fillText(numStr, cx, cy + 1);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function BatchTargetMarkers({ stops, currentSegmentIdx }) {
   const sphereMeshRef = useRef();
+  const badgeMeshRef = useRef();
+  const lastQuatRef = useRef(new THREE.Quaternion(NaN, NaN, NaN, NaN));
 
   const sphereGeo = useMemo(() => new THREE.SphereGeometry(0.32, 14, 14), []);
   const sphereMat = useMemo(
@@ -526,19 +569,65 @@ function BatchTargetMarkers({ stops, currentSegmentIdx }) {
     []
   );
 
+  const badgeAtlas = useMemo(() => createBatchBadgeAtlasTexture(), []);
+  const badgeGeo = useMemo(() => {
+    const g = new THREE.PlaneGeometry(0.66, 0.66);
+    const offsets = new Float32Array(MAX_BATCH_MARKERS * 2);
+    g.setAttribute('aCellOffset', new THREE.InstancedBufferAttribute(offsets, 2));
+    return g;
+  }, []);
+  const badgeMat = useMemo(() => {
+    const m = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      map: badgeAtlas,
+      transparent: true,
+      alphaTest: 0.12,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    m.customProgramCacheKey = () => 'batch_badge_atlas_v2';
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          '#include <common>\nattribute vec2 aCellOffset;\nvarying vec2 vBadgeUv;'
+        )
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvBadgeUv = vec2(uv.x * 0.125, uv.y * 0.25) + aCellOffset;'
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec2 vBadgeUv;')
+        .replace('#include <map_fragment>', '// badge sampled after instanceColor in color_fragment')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          vec4 badgeTex = texture2D( map, vBadgeUv );
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.0), badgeTex.g);
+          diffuseColor.a *= badgeTex.a;`
+        );
+    };
+    return m;
+  }, [badgeAtlas]);
+
   useEffect(() => {
     return () => {
       sphereGeo.dispose();
       sphereMat.dispose();
+      badgeGeo.dispose();
+      badgeMat.dispose();
+      badgeAtlas.dispose();
     };
-  }, [sphereGeo, sphereMat]);
+  }, [sphereGeo, sphereMat, badgeGeo, badgeMat, badgeAtlas]);
 
   useLayoutEffect(() => {
-    const mesh = sphereMeshRef.current;
-    if (!mesh || !stops) return;
+    const sphereMesh = sphereMeshRef.current;
+    const badgeMesh = badgeMeshRef.current;
+    if (!sphereMesh || !badgeMesh || !stops) return;
 
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
+    const cellOffsetAttr = badgeGeo.getAttribute('aCellOffset');
     const count = Math.min(stops.length, MAX_BATCH_MARKERS);
 
     for (let i = 0; i < count; i++) {
@@ -552,16 +641,57 @@ function BatchTargetMarkers({ stops, currentSegmentIdx }) {
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(1, 1, 1);
       dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
+      sphereMesh.setMatrixAt(i, dummy.matrix);
 
       tmpColor.set(hex).multiplyScalar(isCurrent ? 1.3 : 0.95);
-      mesh.setColorAt(i, tmpColor);
+      sphereMesh.setColorAt(i, tmpColor);
+
+      dummy.position.set(wx, 2.92, wz);
+      if (!Number.isNaN(lastQuatRef.current.x)) {
+        dummy.quaternion.copy(lastQuatRef.current);
+      }
+      dummy.updateMatrix();
+      badgeMesh.setMatrixAt(i, dummy.matrix);
+
+      tmpColor.set(hex);
+      badgeMesh.setColorAt(i, tmpColor);
+
+      const atlasIdx = Math.max(0, Math.min(31, (stop.stopNumber - 1) % 32));
+      const col = atlasIdx % 8;
+      const row = Math.floor(atlasIdx / 8);
+      cellOffsetAttr.setXY(i, col * 0.125, (3 - row) * 0.25);
     }
 
-    mesh.count = count;
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-  }, [stops, currentSegmentIdx]);
+    sphereMesh.count = count;
+    sphereMesh.instanceMatrix.needsUpdate = true;
+    if (sphereMesh.instanceColor) sphereMesh.instanceColor.needsUpdate = true;
+
+    badgeMesh.count = count;
+    badgeMesh.instanceMatrix.needsUpdate = true;
+    if (badgeMesh.instanceColor) badgeMesh.instanceColor.needsUpdate = true;
+    cellOffsetAttr.needsUpdate = true;
+  }, [stops, currentSegmentIdx, badgeGeo]);
+
+  // Billboard all numbered stop badges smoothly in 1 instanced draw call (zero DOM portals)
+  useFrame(({ camera }) => {
+    const badgeMesh = badgeMeshRef.current;
+    if (!badgeMesh || !stops || stops.length === 0) return;
+    if (lastQuatRef.current.dot(camera.quaternion) > 0.99999) return;
+    lastQuatRef.current.copy(camera.quaternion);
+
+    const dummy = new THREE.Object3D();
+    const count = Math.min(stops.length, MAX_BATCH_MARKERS);
+    for (let i = 0; i < count; i++) {
+      const stop = stops[i];
+      const [wx, , wz] = gridToWorld(stop.rackX, stop.rackY, 0);
+      dummy.position.set(wx, 2.92, wz);
+      dummy.quaternion.copy(camera.quaternion);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      badgeMesh.setMatrixAt(i, dummy.matrix);
+    }
+    badgeMesh.instanceMatrix.needsUpdate = true;
+  });
 
   if (!stops || stops.length === 0) return null;
 
@@ -573,33 +703,12 @@ function BatchTargetMarkers({ stops, currentSegmentIdx }) {
         frustumCulled={false}
         raycast={() => null}
       />
-      {stops.map((stop) => {
-        const [wx, , wz] = gridToWorld(stop.rackX, stop.rackY, 0);
-        const isCurrent = currentSegmentIdx === stop.stopNumber - 1;
-        const isCompleted = currentSegmentIdx > stop.stopNumber - 1;
-        const badgeClass = isCurrent
-          ? 'bg-sky-600 border-sky-300'
-          : isCompleted
-          ? 'bg-emerald-600 border-emerald-300'
-          : 'bg-amber-600 border-amber-300';
-
-        return (
-          <Html
-            key={stop.slotId}
-            position={[wx, 2.8, wz]}
-            center
-            distanceFactor={16}
-            zIndexRange={[10, 1]}
-            style={{ pointerEvents: 'none' }}
-          >
-            <span
-              className={`inline-flex items-center justify-center w-5 h-5 rounded-full text-[10px] font-black text-white border shadow-md select-none ${badgeClass}`}
-            >
-              {stop.stopNumber}
-            </span>
-          </Html>
-        );
-      })}
+      <instancedMesh
+        ref={badgeMeshRef}
+        args={[badgeGeo, badgeMat, MAX_BATCH_MARKERS]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
     </group>
   );
 }
@@ -1853,8 +1962,8 @@ export default function App() {
         onPointerCancel={handleCanvasPointerRelease}
       >
         <Canvas
-          dpr={[1, 1.5]}
-          shadows
+          dpr={[1, 1.25]}
+          shadows={highGraphics ? 'soft' : 'basic'}
           gl={{
             antialias: true,
             toneMapping: THREE.ACESFilmicToneMapping,
@@ -1898,7 +2007,8 @@ export default function App() {
             selectedSlotId={selectedSlotId}
             gridToWorld={gridToWorld}
             getVelocityLEDColor={getVelocityLEDColor}
-            activeBatchStops={fleetTrips[activeFpvWorkerId]?.stops || []}
+            activeBatchStops={fleetTrips[activeFpvWorkerId]?.stops || EMPTY_BATCH_STOPS}
+            highGraphics={highGraphics}
           />
 
           {/* Numbered Floating Badges for active worker's batch */}
@@ -1990,7 +2100,7 @@ export default function App() {
       {swapFeedback && (
         <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none transition-all">
           <div
-            className={`px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl backdrop-blur-md border ${
+            className={`px-4 py-2 rounded-xl text-xs font-semibold shadow-2xl border ${
               swapFeedback.type === 'success'
                 ? 'bg-emerald-950/90 border-emerald-500 text-emerald-200'
                 : swapFeedback.type === 'warning'
@@ -2008,7 +2118,7 @@ export default function App() {
       ==================================================== */}
       <header className="absolute top-3 left-4 right-4 flex items-center justify-between gap-2 pointer-events-none z-20">
         {/* Title & Mode */}
-        <div className="flex items-center gap-2 bg-slate-900/90 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <div className="flex items-center gap-2 bg-slate-900/95 px-3.5 py-1.5 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
           <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
           <span className="text-xs font-black tracking-wide text-white">NEXAI TWIN</span>
           <div className="h-4 w-px bg-slate-700 mx-1" />
@@ -2032,7 +2142,7 @@ export default function App() {
         </div>
 
         {/* Fleet Size Selector (Stretch Goal) */}
-        <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <div className="flex items-center gap-1 bg-slate-900/95 p-1 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
           <span className="text-[10px] font-semibold text-slate-400 px-1">Fleet:</span>
           {[1, 2, 3].map((num) => (
             <button
@@ -2053,7 +2163,7 @@ export default function App() {
         </div>
 
         {/* Batch Size Selector */}
-        <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
+        <div className="flex items-center gap-1 bg-slate-900/95 p-1 rounded-xl border border-slate-700/60 shadow-xl pointer-events-auto">
           <span className="text-[10px] font-semibold text-slate-400 px-1">Batch:</span>
           {[
             { size: 1, label: '1x' },
@@ -2080,7 +2190,7 @@ export default function App() {
         {/* Play/Pause, FPV/TPV (V) Toggle, Hold-ArrowRight 2x Pill & Graphics Toggle */}
         <div className="flex items-center gap-1.5 pointer-events-auto flex-wrap justify-end">
           {/* Play/Pause & 1x/2x Speed Indicator */}
-          <div className="flex items-center gap-1.5 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl">
+          <div className="flex items-center gap-1.5 bg-slate-900/95 p-1 rounded-xl border border-slate-700/60 shadow-xl">
             <button
               type="button"
               aria-pressed={isPlaying}
@@ -2108,7 +2218,7 @@ export default function App() {
             type="button"
             aria-pressed={viewMode === 'TPV'}
             onClick={() => setViewMode((v) => (v === 'FPV' ? 'TPV' : 'FPV'))}
-            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
               viewMode === 'FPV'
                 ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50 hover:bg-emerald-500/30'
                 : 'bg-indigo-500/20 text-indigo-300 border-indigo-500/50 hover:bg-indigo-500/30'
@@ -2119,7 +2229,7 @@ export default function App() {
 
           {/* Avatar Switcher (only shown when fleetSize > 1) */}
           {fleetSize > 1 && (
-            <div className="flex items-center gap-1 bg-slate-900/90 backdrop-blur-md p-1 rounded-xl border border-slate-700/60 shadow-xl">
+            <div className="flex items-center gap-1 bg-slate-900/95 p-1 rounded-xl border border-slate-700/60 shadow-xl">
               {Array.from({ length: fleetSize }).map((_, idx) => (
                 <button
                   key={idx}
@@ -2142,7 +2252,7 @@ export default function App() {
             type="button"
             aria-pressed={highGraphics}
             onClick={() => setHighGraphics((prev) => !prev)}
-            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl backdrop-blur-md transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
+            className={`px-2.5 py-1 rounded-xl text-[10px] font-bold border shadow-xl transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 focus-visible:ring-offset-2 focus-visible:ring-offset-slate-950 ${
               highGraphics
                 ? 'bg-sky-500/20 text-sky-300 border-sky-500/50 hover:bg-sky-500/30'
                 : 'bg-slate-900/90 text-slate-300 border-slate-700/60 hover:text-white'
@@ -2158,7 +2268,7 @@ export default function App() {
       ==================================================== */}
       <div className="absolute top-16 left-4 z-20 pointer-events-none">
         {leftPanelOpen ? (
-          <aside className="w-72 bg-slate-900/90 backdrop-blur-md p-3.5 rounded-2xl border border-slate-700/60 shadow-2xl pointer-events-auto space-y-3">
+          <aside className="w-72 bg-slate-900/95 p-3.5 rounded-2xl border border-slate-700/60 shadow-2xl pointer-events-auto space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
                 <span>⚙️</span> Controls & Presets
@@ -2232,7 +2342,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setLeftPanelOpen(true)}
-            className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+            className="bg-slate-900/95 px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
           >
             ⚙️ Controls
           </button>
@@ -2244,7 +2354,7 @@ export default function App() {
       ==================================================== */}
       <div className="absolute top-16 right-4 z-20 pointer-events-none">
         {rightPanelOpen ? (
-          <aside className="w-84 bg-slate-900/90 backdrop-blur-md p-3.5 rounded-2xl border border-slate-700/60 shadow-2xl pointer-events-auto space-y-3">
+          <aside className="w-84 bg-slate-900/95 p-3.5 rounded-2xl border border-slate-700/60 shadow-2xl pointer-events-auto space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
                 <span>⚡</span> Full Month Benchmark (1,367 Orders)
@@ -2378,7 +2488,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setRightPanelOpen(true)}
-            className="bg-slate-900/90 backdrop-blur-md px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white"
+            className="bg-slate-900/95 px-3 py-1.5 rounded-xl border border-slate-700/60 text-xs font-bold text-slate-300 shadow-xl pointer-events-auto hover:text-white"
           >
             ⚡ Telemetry
           </button>
@@ -2421,7 +2531,7 @@ export default function App() {
       {showLocomotionDebug && (
         <div
           data-testid="locomotion-debug"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-slate-950/88 backdrop-blur-md px-3 py-2 rounded-xl border border-slate-700/60 shadow-2xl text-[10px] font-mono text-slate-200 max-w-md"
+          className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none bg-slate-950/92 px-3 py-2 rounded-xl border border-slate-700/60 shadow-2xl text-[10px] font-mono text-slate-200 max-w-md"
         >
           <div className="flex items-center gap-2">
             <span className="text-slate-400 uppercase font-sans font-bold tracking-wider">

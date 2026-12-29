@@ -423,11 +423,13 @@ export function InstancedWarehouseRacks({
   gridToWorld,
   getVelocityLEDColor,
   activeBatchStops,
+  highGraphics = false,
 }) {
   const ledMeshRef = useRef();
   const ledHousingRef = useRef();
   const swapTargetRingRef = useRef();
   const batchRingRef = useRef();
+  const rackShadowProxyRef = useRef();
 
   // Memoize target dimensions so NormalizedGLBInstances doesn't re-normalize on every render
   // rack_large_empty_a01 raw ~4.0x3.01x2.07; rotated 90deg Y -> ~1.11m(X) x 1.62m(Y) x 2.15m(Z)
@@ -582,6 +584,19 @@ export function InstancedWarehouseRacks({
       }),
     []
   );
+  const rackShadowProxyGeo = useMemo(() => {
+    const g = new THREE.BoxGeometry(1.1, 1.55, 2.0);
+    g.translate(0, 0.78, 0);
+    return g;
+  }, []);
+  const rackShadowProxyMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: false,
+      }),
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -593,6 +608,8 @@ export function InstancedWarehouseRacks({
       swapRingMat.dispose();
       batchRingGeo.dispose();
       batchRingMat.dispose();
+      rackShadowProxyGeo.dispose();
+      rackShadowProxyMat.dispose();
     };
   }, [
     ledHousingGeo,
@@ -603,6 +620,8 @@ export function InstancedWarehouseRacks({
     swapRingMat,
     batchRingGeo,
     batchRingMat,
+    rackShadowProxyGeo,
+    rackShadowProxyMat,
   ]);
 
   // Update LED matrices and per-instance colors when layout or selection changes
@@ -687,6 +706,16 @@ export function InstancedWarehouseRacks({
     mesh.instanceMatrix.needsUpdate = true;
   }, [activeBatchStops, gridToWorld, batchRingCapacity]);
 
+  useLayoutEffect(() => {
+    const mesh = rackShadowProxyRef.current;
+    if (!mesh || highGraphics || rackTransforms.length === 0) return;
+    for (let i = 0; i < rackTransforms.length; i++) {
+      mesh.setMatrixAt(i, rackTransforms[i]);
+    }
+    mesh.count = rackTransforms.length;
+    mesh.instanceMatrix.needsUpdate = true;
+  }, [rackTransforms, highGraphics]);
+
   // Fallback factories (memoized so ResilientGLBInstances doesn't recreate unnecessarily)
   const fallbackRack = useMemo(() => () => createProceduralRackPrimitives([1.5, 2.3, 1.5]), []);
   const fallbackPallet = useMemo(() => () => createProceduralPalletPrimitives(1.28), []);
@@ -701,15 +730,24 @@ export function InstancedWarehouseRacks({
 
   return (
     <group raycast={NO_RAYCAST}>
-      {/* 1. Instanced GLTF Racks (with Suspense + ErrorBoundary procedural fallback) */}
+      {/* 1. Instanced GLTF Racks (full rack shadow in High mode; lightweight 1,200-tri proxy in Performance mode) */}
       <ResilientGLBInstances
         path={MODEL_PATHS.rack}
         targetSize={rackTarget}
         transforms={rackTransforms}
         fallbackFactory={fallbackRack}
-        castShadow
+        castShadow={highGraphics}
         receiveShadow
       />
+      {!highGraphics && rackTransforms.length > 0 && (
+        <instancedMesh
+          ref={rackShadowProxyRef}
+          args={[rackShadowProxyGeo, rackShadowProxyMat, rackTransforms.length]}
+          castShadow
+          frustumCulled={false}
+          raycast={NO_RAYCAST}
+        />
+      )}
 
       {/* 2. Instanced GLTF Wooden Pallets (no shadow pass to keep 60 FPS) */}
       <ResilientGLBInstances

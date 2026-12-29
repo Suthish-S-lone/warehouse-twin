@@ -271,14 +271,14 @@ function WarehousePostProcessing({ highGraphics }) {
  * 1 hemisphere light, and toggleable N8AO + Bloom postprocessing.
  */
 export function WarehouseLightingAndPost({ highGraphics = true }) {
-  const shadowSize = highGraphics ? 2048 : 1024;
+  const shadowSize = highGraphics ? 2048 : 512;
 
   return (
     <>
       <WarehouseEnvironmentMap />
 
-      {/* Subtle ambient sky-to-slate bounce */}
-      <hemisphereLight args={['#dbeafe', '#334155', 0.55]} />
+      {/* Subtle ambient sky-to-slate bounce (illuminates ceiling deck & floor cleanly with zero extra directional pass) */}
+      <hemisphereLight args={['#e2e8f0', '#64748b', 0.78]} />
 
       {/* Primary overhead key light covering the entire warehouse floor */}
       <directionalLight
@@ -303,13 +303,6 @@ export function WarehouseLightingAndPost({ highGraphics = true }) {
         position={[-20, 26, -16]}
         intensity={0.55}
         color="#bfdbfe"
-      />
-
-      {/* Gentle shadowless upward bounce fill so roof trusses and ceiling ribs read crisp */}
-      <directionalLight
-        position={[0, -8, 0]}
-        intensity={0.45}
-        color="#cbd5e1"
       />
 
       <WarehousePostProcessing highGraphics={highGraphics} />
@@ -425,7 +418,13 @@ function buildMergedGeometry(specs) {
  * roof trusses + purlins, full corrugated steel roof deck, and emissive High-Bay LEDs.
  * Static shell meshes are merged by material with castShadow={false} and raycast={() => null}.
  */
-export function WarehouseShell({ GRID_W, GRID_H, CELL_SIZE, DOCK_COORD, gridToWorld }) {
+export const WarehouseShell = React.memo(function WarehouseShell({
+  GRID_W,
+  GRID_H,
+  CELL_SIZE,
+  DOCK_COORD,
+  gridToWorld,
+}) {
   const floorWidth = GRID_W * CELL_SIZE;
   const floorDepth = GRID_H * CELL_SIZE;
   const slabWidth = floorWidth + 10;
@@ -886,4 +885,4 @@ export function WarehouseShell({ GRID_W, GRID_H, CELL_SIZE, DOCK_COORD, gridToWo
       <mesh geometry={mergedGeos.ledEmissive} material={materials.ledEmissive} raycast={NO_RAYCAST} />
     </group>
   );
-}
+});

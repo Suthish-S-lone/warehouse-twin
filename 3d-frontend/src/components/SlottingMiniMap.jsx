@@ -353,7 +353,7 @@ export function SlottingMiniMap({
           role="dialog"
           aria-modal="false"
           aria-label="2D Warehouse Slotting Mini-Map"
-          className="w-[min(704px,calc(100vw-2rem))] max-h-[calc(100vh-5.5rem)] bg-slate-900/95 backdrop-blur-md p-3.5 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col gap-2.5"
+          className="w-[min(704px,calc(100vw-2rem))] max-h-[calc(100vh-5.5rem)] bg-slate-900/95 p-3.5 rounded-2xl border border-slate-700/80 shadow-2xl flex flex-col gap-2.5"
         >
           {/* Header */}
           <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-2">
@@ -467,7 +467,7 @@ export function SlottingMiniMap({
         </section>
       ) : (
         /* Compact Bottom-Left Preview */
-        <div className="w-[236px] bg-slate-900/90 backdrop-blur-md p-2 rounded-2xl border border-slate-700/70 shadow-2xl space-y-1.5">
+        <div className="w-[236px] bg-slate-900/95 p-2 rounded-2xl border border-slate-700/70 shadow-2xl space-y-1.5">
           <div className="flex items-center justify-between gap-1.5 px-0.5">
             <span className="text-[10px] font-black tracking-wide text-slate-200 uppercase">
               🗺️ Live Map

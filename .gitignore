@@ -5,17 +5,35 @@ raw-assets/
 
 # Python caches & virtual environments
 __pycache__/
+**/__pycache__/
 *.pyc
 .venv/
 venv/
 
+# QA, verification & profiling scratch scripts / screenshots
+verify_*.mjs
+profile_*.mjs
+diagnose_*.mjs
+ablation_*.mjs
+trace_*.mjs
+/*.png
+verify_*.png
+step2_*.png
+tpv_*.png
+fpv_*.png
+minimap_*.png
+checkpoint_*.png
+
 # Node / Frontend build artifacts
 node_modules/
 3d-frontend/node_modules/
+dist/
 3d-frontend/dist/
 3d-frontend/.vite/
 
 # Environment & OS files
 .env
+.env.*
+!.env.example
 .DS_Store
 Thumbs.db

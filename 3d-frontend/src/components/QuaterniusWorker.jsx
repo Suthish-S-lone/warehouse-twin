@@ -17,10 +17,10 @@ const TARGET_STANDING_HEIGHT = 1.75;
 const BASE_WALK_SPEED = 1.6; // Real-world 1x walking speed (m/s) synced to Walk_Loop stride
 const CART_HANDLE_Y = 1.02; // Handle height ~1.0 m
 const CART_HANDLE_Z = 0.3; // Swept back to comfortable bent-elbow reach
-const CART_CHASSIS_FRONT_Z = 1.4; // < 1.45m aisle-to-rack clearance so turning never clips racks
+const CART_CHASSIS_FRONT_Z = 1.28; // < 1.35m conservative rack AABB clearance so 90-deg turns never enter racks
 const CART_CHASSIS_REAR_Z = 0.62; // >20cm ahead of max Walk_Loop foot swing (+0.40m)
-const CART_CHASSIS_DEPTH = CART_CHASSIS_FRONT_Z - CART_CHASSIS_REAR_Z; // 0.78m
-const CART_CENTER_Z = (CART_CHASSIS_FRONT_Z + CART_CHASSIS_REAR_Z) * 0.5; // 1.01m
+const CART_CHASSIS_DEPTH = CART_CHASSIS_FRONT_Z - CART_CHASSIS_REAR_Z; // 0.66m
+const CART_CENTER_Z = (CART_CHASSIS_FRONT_Z + CART_CHASSIS_REAR_Z) * 0.5; // 0.95m
 
 const SHIRT_BONES = new Set([
   'spine_01',
@@ -61,35 +61,51 @@ class WorkerErrorBoundary extends React.Component {
 }
 
 /**
- * Build merged 4-wheel geometry for the picking cart (1 draw call).
+ * Attach RGB vertex colors to a geometry so heterogeneous parts can merge into 1 draw call.
  */
-function createMergedWheelsGeometry() {
-  const wheelGeos = [];
-  const base = new THREE.CylinderGeometry(0.1, 0.1, 0.12, 14);
-  base.rotateZ(Math.PI / 2);
-  for (const x of [-0.42, 0.42]) {
-    for (const z of [-0.28, 0.28]) {
-      const g = base.clone();
-      g.translate(x, 0.1, z);
-      wheelGeos.push(g);
-    }
+function applyVertexColor(geo, hexColor) {
+  const c = new THREE.Color(hexColor);
+  const count = geo.attributes.position.count;
+  const colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    colors[i * 3] = c.r;
+    colors[i * 3 + 1] = c.g;
+    colors[i * 3 + 2] = c.b;
   }
-  base.dispose();
-  const merged = mergeGeometries(wheelGeos, false);
-  wheelGeos.forEach((g) => g.dispose());
-  return merged;
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
 }
 
 /**
- * Build merged slanted handle bars connecting cart rear deck (Z=+0.62, Y=0.34)
- * back to hand grip bar at (Z=+0.30, Y=1.02) so feet never clip the cart.
+ * Build merged 1-draw-call picking cart frame: chassis deck + 4 wheels + slanted push handle.
  */
-function createMergedCartHandleGeometry() {
+function createMergedCartFrameGeometry() {
   const parts = [];
-  const zDeck = CART_CHASSIS_REAR_Z - CART_CENTER_Z; // -0.50
-  const zGrip = CART_HANDLE_Z - CART_CENTER_Z; // -0.82
+
+  // 1. Main chassis deck (#0284c7 sky steel)
+  const chassis = new THREE.BoxGeometry(0.9, 0.2, CART_CHASSIS_DEPTH);
+  chassis.translate(0, 0.24, 0);
+  applyVertexColor(chassis, '#0284c7');
+  parts.push(chassis);
+
+  // 2. 4 heavy industrial caster wheels (#0f172a)
+  const wheelBase = new THREE.CylinderGeometry(0.1, 0.1, 0.12, 14);
+  wheelBase.rotateZ(Math.PI / 2);
+  for (const x of [-0.42, 0.42]) {
+    for (const z of [-0.23, 0.23]) {
+      const g = wheelBase.clone();
+      g.translate(x, 0.1, z);
+      applyVertexColor(g, '#0f172a');
+      parts.push(g);
+    }
+  }
+  wheelBase.dispose();
+
+  // 3. Slanted handle frame + horizontal grip bar (#1e293b)
+  const zDeck = CART_CHASSIS_REAR_Z - CART_CENTER_Z;
+  const zGrip = CART_HANDLE_Z - CART_CENTER_Z;
   const yBottom = 0.32;
-  const yTop = CART_HANDLE_Y; // 1.02
+  const yTop = CART_HANDLE_Y;
 
   const pBot = new THREE.Vector3(0, yBottom, zDeck);
   const pTop = new THREE.Vector3(0, yTop, zGrip);
@@ -105,19 +121,20 @@ function createMergedCartHandleGeometry() {
     const post = new THREE.CylinderGeometry(0.022, 0.024, uprightLen, 10);
     post.applyQuaternion(uprightQuat);
     post.translate(sx, uprightMid.y, uprightMid.z);
+    applyVertexColor(post, '#1e293b');
     parts.push(post);
   }
 
-  // Crossbar connecting uprights near middle
   const midCross = new THREE.CylinderGeometry(0.018, 0.018, 0.68, 10);
   midCross.rotateZ(Math.PI / 2);
   midCross.translate(0, (yBottom + yTop) * 0.5, (zDeck + zGrip) * 0.5);
+  applyVertexColor(midCross, '#1e293b');
   parts.push(midCross);
 
-  // Main horizontal hand-grip push bar at Y = 1.02, Z = CART_HANDLE_Z
   const gripBar = new THREE.CylinderGeometry(0.026, 0.026, 0.72, 12);
   gripBar.rotateZ(Math.PI / 2);
   gripBar.translate(0, yTop, zGrip);
+  applyVertexColor(gripBar, '#1e293b');
   parts.push(gripBar);
 
   const merged = mergeGeometries(parts, false);
@@ -586,49 +603,49 @@ function buildHardHatGroup(helmetColor) {
   const group = new THREE.Group();
   group.name = 'worker_hard_hat';
 
-  const shellMat = new THREE.MeshStandardMaterial({
-    color: helmetColor,
-    roughness: 0.28,
-    metalness: 0.18,
-  });
-  const trimMat = new THREE.MeshStandardMaterial({
-    color: '#f8fafc',
-    roughness: 0.35,
-    metalness: 0.15,
+  const hatMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.3,
+    metalness: 0.17,
   });
 
-  const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(0.145, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.54),
-    shellMat
+  const m4 = new THREE.Matrix4();
+  const domeG = new THREE.SphereGeometry(0.145, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.54);
+  m4.compose(new THREE.Vector3(0, 0.12, 0.008), new THREE.Quaternion(), new THREE.Vector3(0.95, 0.92, 1.08));
+  domeG.applyMatrix4(m4);
+  applyVertexColor(domeG, helmetColor);
+
+  const ridgeG = new THREE.BoxGeometry(0.045, 0.035, 0.23);
+  ridgeG.translate(0, 0.24, 0.008);
+  applyVertexColor(ridgeG, helmetColor);
+
+  const visorG = new THREE.BoxGeometry(0.19, 0.016, 0.085);
+  m4.compose(
+    new THREE.Vector3(0, 0.113, 0.165),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(0.14, 0, 0)),
+    new THREE.Vector3(1, 1, 1)
   );
-  dome.position.set(0, 0.12, 0.008);
-  dome.scale.set(0.95, 0.92, 1.08);
-  dome.raycast = NO_RAYCAST;
-  group.add(dome);
+  visorG.applyMatrix4(m4);
+  applyVertexColor(visorG, helmetColor);
 
-  const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.035, 0.23), shellMat);
-  ridge.position.set(0, 0.24, 0.008);
-  ridge.raycast = NO_RAYCAST;
-  group.add(ridge);
+  const rimG = new THREE.CylinderGeometry(0.148, 0.154, 0.022, 16);
+  m4.compose(new THREE.Vector3(0, 0.119, 0.008), new THREE.Quaternion(), new THREE.Vector3(0.96, 1, 1.08));
+  rimG.applyMatrix4(m4);
+  applyVertexColor(rimG, '#f8fafc');
 
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.148, 0.154, 0.022, 18), trimMat);
-  rim.position.set(0, 0.119, 0.008);
-  rim.scale.set(0.96, 1, 1.08);
-  rim.raycast = NO_RAYCAST;
-  group.add(rim);
+  const mergedHatGeo = mergeGeometries([domeG, ridgeG, visorG, rimG], false);
+  domeG.dispose();
+  ridgeG.dispose();
+  visorG.dispose();
+  rimG.dispose();
 
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.016, 0.085), shellMat);
-  visor.position.set(0, 0.113, 0.165);
-  visor.rotation.x = 0.14;
-  visor.raycast = NO_RAYCAST;
-  group.add(visor);
+  const hatMesh = new THREE.Mesh(mergedHatGeo, hatMat);
+  hatMesh.raycast = NO_RAYCAST;
+  group.add(hatMesh);
 
   group.userData.disposeResources = () => {
-    shellMat.dispose();
-    trimMat.dispose();
-    group.traverse((c) => {
-      if (c.isMesh) c.geometry?.dispose?.();
-    });
+    hatMat.dispose();
+    mergedHatGeo.dispose();
   };
 
   return group;
@@ -743,32 +760,114 @@ function dampYaw(current, target, rate, dt) {
   return current + shortestAngleDiff(current, target) * (1 - Math.exp(-rate * dt));
 }
 
-const RACK_COLUMNS = [2, 3, 6, 7, 10, 11, 14, 15, 18, 19];
+const RACK_BAYS = [
+  [2, 3],
+  [6, 7],
+  [10, 11],
+  [14, 15],
+  [18, 19],
+];
 
-function isWorldSafeForWorker(wx, wz, originX, originZ, cellSize) {
-  const gx = (wx - originX) / cellSize;
-  const gy = (wz - originZ) / cellSize;
-  if (gx < 0.35 || gx > 20.65 || gy < 0.2 || gy > 13.8) return false;
-  if (gy >= 2.4 && gy <= 12.6) {
-    for (let i = 0; i < RACK_COLUMNS.length; i++) {
-      if (Math.abs(gx - RACK_COLUMNS[i]) < 0.58) return false;
+// Check worker origin + entire cart envelope (front +1.30m, rear -0.26m, halfW 0.46m) against
+// exact RACK_BAY_AABBS and perimeter walls so lateral sidesteps NEVER graze rack corners.
+const CART_ENVELOPE_OFFSETS = [
+  [-0.46, 1.3],
+  [0.46, 1.3],
+  [-0.46, 0.62],
+  [0.46, 0.62],
+  [-0.26, -0.26],
+  [0.26, -0.26],
+];
+
+function isPoseClearOfRacksAndWalls(wx, wz, heading, originX, originZ, cellSize) {
+  const sinH = Math.sin(heading);
+  const cosH = Math.cos(heading);
+  const gxMin = -0.5;
+  const gxMax = 21.5;
+  const gyMin = -0.3;
+  const gyMax = 14.0;
+  const zMinRack = (3 - 0.85 / cellSize);
+  const zMaxRack = (12 + 0.85 / cellSize);
+  const xPad = 0.88 / cellSize; // 0.40 grid units (~0.88m rack half-width + margin)
+
+  for (let c = 0; c < CART_ENVELOPE_OFFSETS.length; c++) {
+    const [lx, lz] = CART_ENVELOPE_OFFSETS[c];
+    const px = wx + lx * cosH + lz * sinH;
+    const pz = wz - lx * sinH + lz * cosH;
+    const gx = (px - originX) / cellSize;
+    const gy = (pz - originZ) / cellSize;
+    if (gx < gxMin || gx > gxMax || gy < gyMin || gy > gyMax) return false;
+    if (gy >= zMinRack && gy <= zMaxRack) {
+      for (let b = 0; b < RACK_BAYS.length; b++) {
+        const [c0, c1] = RACK_BAYS[b];
+        if (gx >= c0 - xPad && gx <= c1 + xPad) return false;
+      }
     }
   }
   return true;
 }
 
-function chooseSafeLateralSign(wx, wz, heading, originX, originZ, cellSize, preferredSign = 1, distM = 0.95) {
+function minOtherWorkerDistanceSq(wx, wz, otherPickersMap, myId) {
+  if (!otherPickersMap) return Infinity;
+  let bestSq = Infinity;
+  for (const [idStr, other] of Object.entries(otherPickersMap)) {
+    const oid = Number(idStr);
+    if (oid === myId || !other?.world || other.state === 'DOCK_IDLE') continue;
+    const dx = wx - other.world[0];
+    const dz = wz - (other.world[2] ?? other.world[1] ?? 0);
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestSq) bestSq = dSq;
+  }
+  return bestSq;
+}
+
+function isPoseClearOfOtherWorkers(wx, wz, otherPickersMap, myId, minWorkerDist = 1.12) {
+  return minOtherWorkerDistanceSq(wx, wz, otherPickersMap, myId) >= minWorkerDist * minWorkerDist;
+}
+
+function chooseSafeLateralSign(
+  wx,
+  wz,
+  heading,
+  originX,
+  originZ,
+  cellSize,
+  preferredSign = 1,
+  distM = 1.05,
+  otherPickersMap = null,
+  myId = -1
+) {
   const rx = Math.cos(heading);
   const rz = -Math.sin(heading);
   const s1 = preferredSign >= 0 ? 1 : -1;
   const s2 = -s1;
-  if (isWorldSafeForWorker(wx + rx * distM * s1, wz + rz * distM * s1, originX, originZ, cellSize)) {
-    return s1;
+
+  // Prefer preferred sidestep, then opposite side, then centerline if BOTH rack/wall and worker clearances hold
+  for (const s of [s1, s2, 0]) {
+    const cx = wx + rx * distM * s;
+    const cz = wz + rz * distM * s;
+    if (
+      isPoseClearOfRacksAndWalls(cx, cz, heading, originX, originZ, cellSize) &&
+      isPoseClearOfOtherWorkers(cx, cz, otherPickersMap, myId, 1.12)
+    ) {
+      return s;
+    }
   }
-  if (isWorldSafeForWorker(wx + rx * distM * s2, wz + rz * distM * s2, originX, originZ, cellSize)) {
-    return s2;
+
+  // Fallback: pick whichever rack-clear option puts maximum distance from other workers
+  let bestSign = 0;
+  let bestDistSq = -1;
+  for (const s of [s1, s2, 0]) {
+    const cx = wx + rx * distM * s;
+    const cz = wz + rz * distM * s;
+    if (!isPoseClearOfRacksAndWalls(cx, cz, heading, originX, originZ, cellSize)) continue;
+    const dSq = minOtherWorkerDistanceSq(cx, cz, otherPickersMap, myId);
+    if (dSq > bestDistSq) {
+      bestDistSq = dSq;
+      bestSign = s;
+    }
   }
-  return 0;
+  return bestSign;
 }
 
 /**
@@ -1056,6 +1155,9 @@ function QuaterniusWorkerInner({
       if (pickersMap) {
         delete pickersMap[workerId];
       }
+      if (typeof window !== 'undefined' && window.__qaWorkers) {
+        delete window.__qaWorkers[workerId];
+      }
     };
   }, [disposeDressedAssets, otherPickersRef, workerId]);
 
@@ -1185,9 +1287,8 @@ function QuaterniusWorkerInner({
     };
   }, [clonedScene, animGltf.animations, boneNames]);
 
-  // Shared cart geometries/materials (1 draw call wheels, 1 draw call handles, 1 instanced boxes)
-  const wheelsGeo = useMemo(() => createMergedWheelsGeometry(), []);
-  const handleGeo = useMemo(() => createMergedCartHandleGeometry(), []);
+  // Shared cart geometries/materials (1 merged frame draw call, 1 instanced boxes)
+  const cartFrameGeo = useMemo(() => createMergedCartFrameGeometry(), []);
   const boxGeo = useMemo(() => new THREE.BoxGeometry(0.3, 0.2, 0.36), []);
   const boxMat = useMemo(
     () => new THREE.MeshStandardMaterial({ map: textures.boxTexture, roughness: 0.85, metalness: 0.04 }),
@@ -1196,12 +1297,11 @@ function QuaterniusWorkerInner({
 
   useEffect(() => {
     return () => {
-      wheelsGeo.dispose();
-      handleGeo.dispose();
+      cartFrameGeo.dispose();
       boxGeo.dispose();
       boxMat.dispose();
     };
-  }, [wheelsGeo, handleGeo, boxGeo, boxMat]);
+  }, [cartFrameGeo, boxGeo, boxMat]);
 
   useLayoutEffect(() => {
     const mesh = carriedBoxesRef.current;
@@ -1360,16 +1460,16 @@ function QuaterniusWorkerInner({
         const rx = ox - (myX + rgtX * myLat);
         const rz = oz - (myZ + rgtZ * myLat);
         const distSq = rx * rx + rz * rz;
-        if (distSq > 3.2 * 3.2) continue;
+        if (distSq > 3.5 * 3.5) continue;
 
         const fwdProj = rx * fwdX + rz * fwdZ;
         const latSigned = rx * rgtX + rz * rgtZ;
         const latSep = Math.abs(latSigned);
         const totalDist = Math.sqrt(distSq);
 
-        // Detect worker directly in front lane or dangerously close laterally
-        const inFrontLane = fwdProj > -0.15 && fwdProj < 2.6 && latSep < 1.02;
-        const tooClose = totalDist < 1.15 && fwdProj > -0.35;
+        // Detect worker directly in front lane or close enough that +1.28m carts could overlap
+        const inFrontLane = fwdProj > -0.15 && fwdProj < 2.95 && latSep < 1.08;
+        const tooClose = totalDist < 1.35 && fwdProj > -0.35;
         if (inFrontLane || tooClose) {
           if (!closestHazard || totalDist < closestHazard.dist) {
             closestHazard = { otherId, fwdProj, latSigned, latSep, dist: totalDist, otherState: otherPos.state };
@@ -1386,14 +1486,26 @@ function QuaterniusWorkerInner({
         dockHoldTimerRef.current -= simDelta;
         transitionClip('idle', { fadeSec: 0.3, once: false });
         if (dockHoldTimerRef.current <= 0) {
-          dockHoldTimerRef.current = 0;
-          targetLateralOffsetRef.current = 0;
-          stateRef.current = 'SPEED_UP';
-          transitionClip('walk', { fadeSec: 0.3, once: false });
+          const laneHazard = evaluateTrafficHazard(baseX, baseZ, angleRef.current, 0);
+          // Only wait at dock apron if another worker is actively ahead down the departure lane (ignore sideways waiting partners)
+          if (laneHazard && laneHazard.fwdProj > 0.25 && laneHazard.latSep < 0.82 && laneHazard.dist < 2.2) {
+            dockHoldTimerRef.current = 0.3;
+          } else {
+            dockHoldTimerRef.current = 0;
+            targetLateralOffsetRef.current = 0;
+            stateRef.current = 'SPEED_UP';
+            transitionClip('walk', { fadeSec: 0.3, once: false });
+          }
         }
       } else if (stateRef.current === 'YIELDING') {
-        speedNormRef.current = Math.max(0, speedNormRef.current - simDelta / 0.25);
-        groundSpeed = targetWalkSpeed * speedNormRef.current;
+        const hazard = evaluateTrafficHazard(baseX, baseZ, angleRef.current, lateralOffsetRef.current);
+        if (hazard && hazard.dist < 1.38 && hazard.fwdProj > -0.25) {
+          speedNormRef.current = 0;
+          groundSpeed = 0;
+        } else {
+          speedNormRef.current = Math.max(0, speedNormRef.current - simDelta / 0.25);
+          groundSpeed = targetWalkSpeed * speedNormRef.current;
+        }
         if (curve.totalLength > 0.01 && groundSpeed > 0.01) {
           distRef.current = Math.min(curve.totalLength, distRef.current + groundSpeed * clampedDelta);
           const pt = sampleCurvePoint(curve, distRef.current);
@@ -1404,33 +1516,57 @@ function QuaterniusWorkerInner({
         yieldingTimerRef.current -= simDelta;
         yieldWaitAccumRef.current += clampedDelta;
 
-        const hazard = evaluateTrafficHazard(baseX, baseZ, angleRef.current, lateralOffsetRef.current);
-        const forceBypass = yieldWaitAccumRef.current >= 2.8;
-        if (forceBypass || (yieldingTimerRef.current <= 0 && (!hazard || hazard.dist > 1.75 || hazard.latSep >= 0.92))) {
+        // If our intended sidestep spot is now occupied by another active worker, pick an open side or center
+        const targLatX = baseX + Math.cos(angleRef.current) * targetLateralOffsetRef.current;
+        const targLatZ = baseZ - Math.sin(angleRef.current) * targetLateralOffsetRef.current;
+        if (!isPoseClearOfOtherWorkers(targLatX, targLatZ, otherPickersRef?.current, workerId, 1.05)) {
+          const reSign = chooseSafeLateralSign(
+            baseX,
+            baseZ,
+            angleRef.current,
+            originWorldX,
+            originWorldZ,
+            cellSize,
+            targetLateralOffsetRef.current >= 0 ? -1 : 1,
+            1.12,
+            otherPickersRef?.current,
+            workerId
+          );
+          targetLateralOffsetRef.current = reSign * 1.12;
+        }
+
+        const forceBypass = yieldWaitAccumRef.current >= 2.4;
+        const laterallyClear = !hazard || hazard.dist > 2.3 || hazard.latSep >= 0.98;
+        if (forceBypass && hazard && hazard.latSep < 0.98) {
+          // Ensure worker physically clears >0.98m laterally and avoids other workers before advancing
+          const bypassSign = chooseSafeLateralSign(
+            baseX,
+            baseZ,
+            angleRef.current,
+            originWorldX,
+            originWorldZ,
+            cellSize,
+            hazard.latSigned >= 0 ? -1 : 1,
+            1.15,
+            otherPickersRef?.current,
+            workerId
+          );
+          targetLateralOffsetRef.current = bypassSign * 1.15;
+          yieldingTimerRef.current = 0.2;
+        } else if ((forceBypass && laterallyClear) || (yieldingTimerRef.current <= 0 && laterallyClear)) {
           setIsYieldingBadge(false);
           if (forceBypass) {
-            bypassTimerRef.current = 1.6;
-            const bypassSign = chooseSafeLateralSign(
-              baseX,
-              baseZ,
-              angleRef.current,
-              originWorldX,
-              originWorldZ,
-              cellSize,
-              hazard && hazard.latSigned >= 0 ? -1 : 1
-            );
-            targetLateralOffsetRef.current = bypassSign * 0.95;
+            bypassTimerRef.current = 1.4;
           } else if (!hazard) {
             targetLateralOffsetRef.current = 0;
           } else {
-            bypassTimerRef.current = 0.8;
+            bypassTimerRef.current = 0.6;
           }
           yieldWaitAccumRef.current = 0;
           stateRef.current = 'SPEED_UP';
           transitionClip('walk', { fadeSec: 0.3, once: false });
         } else if (yieldingTimerRef.current <= 0) {
-          // Hold slightly longer while higher-priority worker finishes clearing junction (<2.8s cap)
-          yieldingTimerRef.current = 0.35;
+          yieldingTimerRef.current = 0.25;
         }
       } else if (stateRef.current === 'SPEED_UP' || stateRef.current === 'WALK' || stateRef.current === 'SLOW_DOWN') {
         if (curve.totalLength < 0.05) {
@@ -1449,38 +1585,45 @@ function QuaterniusWorkerInner({
         } else {
           const remaining = Math.max(0, curve.totalLength - distRef.current);
           const sampleAhead = sampleCurvePoint(curve, distRef.current);
-          const hazard =
-            stateRef.current !== 'SLOW_DOWN' && bypassTimerRef.current <= 0
-              ? evaluateTrafficHazard(sampleAhead.x, sampleAhead.z, sampleAhead.heading, lateralOffsetRef.current)
-              : null;
+          // ALWAYS evaluate traffic hazard so workers never pass through each other (< 0.96m latSep)
+          const hazard = evaluateTrafficHazard(
+            sampleAhead.x,
+            sampleAhead.z,
+            sampleAhead.heading,
+            lateralOffsetRef.current
+          );
 
           let blockedByTraffic = false;
-          if (hazard) {
+          if (hazard && ((hazard.latSep < 0.98 && hazard.fwdProj > -0.2 && hazard.fwdProj < 2.85) || (hazard.dist < 1.38 && hazard.fwdProj > -0.2))) {
             if (hazard.otherId < workerId) {
-              // Deterministic priority: lower-priority yields and sidesteps into open dual lane
-              const sidePref = hazard.latSigned >= 0 ? -1 : 1;
-              const safeSign = chooseSafeLateralSign(
-                sampleAhead.x,
-                sampleAhead.z,
-                sampleAhead.heading,
-                originWorldX,
-                originWorldZ,
-                cellSize,
-                sidePref
-              );
-              targetLateralOffsetRef.current = safeSign * 0.95;
-              stateRef.current = 'YIELDING';
-              yieldingTimerRef.current = 1.05;
-              yieldWaitAccumRef.current = 0;
-              setIsYieldingBadge(true);
-              transitionClip('idle', { fadeSec: 0.3, once: false });
-              if (yieldCooldownRef.current <= 0) {
-                onCongestionEvent(workerId);
-                yieldCooldownRef.current = 2.0;
+              if (bypassTimerRef.current <= 0 || hazard.fwdProj < 2.5 || hazard.dist < 1.38) {
+                const sidePref = hazard.latSigned >= 0 ? -1 : 1;
+                const safeSign = chooseSafeLateralSign(
+                  sampleAhead.x,
+                  sampleAhead.z,
+                  sampleAhead.heading,
+                  originWorldX,
+                  originWorldZ,
+                  cellSize,
+                  sidePref,
+                  1.12,
+                  otherPickersRef?.current,
+                  workerId
+                );
+                targetLateralOffsetRef.current = safeSign * 1.12;
+                stateRef.current = 'YIELDING';
+                yieldingTimerRef.current = 0.9;
+                yieldWaitAccumRef.current = 0;
+                speedNormRef.current = 0;
+                setIsYieldingBadge(true);
+                transitionClip('idle', { fadeSec: 0.3, once: false });
+                if (yieldCooldownRef.current <= 0) {
+                  onCongestionEvent(workerId);
+                  yieldCooldownRef.current = 2.0;
+                }
+                blockedByTraffic = true;
               }
-              blockedByTraffic = true;
             } else {
-              // Higher-priority worker approaches busy/yielding worker: pass on opposite lane or pause briefly
               const passSign = chooseSafeLateralSign(
                 sampleAhead.x,
                 sampleAhead.z,
@@ -1489,22 +1632,42 @@ function QuaterniusWorkerInner({
                 originWorldZ,
                 cellSize,
                 hazard.latSigned >= 0 ? -1 : 1,
-                0.5
+                0.75,
+                otherPickersRef?.current,
+                workerId
               );
-              targetLateralOffsetRef.current = passSign * 0.45;
-              if (hazard.latSep < 0.85 && hazard.fwdProj < 1.55) {
+              targetLateralOffsetRef.current = passSign * 0.75;
+              if ((hazard.latSep < 0.96 && hazard.fwdProj > -0.05 && hazard.fwdProj < 2.65) || (hazard.dist < 1.35 && hazard.fwdProj > -0.15)) {
                 stateRef.current = 'YIELDING';
-                yieldingTimerRef.current = 0.65;
+                yieldingTimerRef.current = 0.45;
                 yieldWaitAccumRef.current = 0;
+                speedNormRef.current = 0;
                 transitionClip('idle', { fadeSec: 0.3, once: false });
                 blockedByTraffic = true;
               }
             }
-          } else if (bypassTimerRef.current <= 0) {
+          } else if (bypassTimerRef.current <= 0 && (!hazard || hazard.dist > 2.4)) {
             targetLateralOffsetRef.current = 0;
           }
 
           if (!blockedByTraffic) {
+            // Clamp targetLateralOffset so moving forward never pushes cart into upcoming rack corner
+            if (Math.abs(targetLateralOffsetRef.current) > 0.01) {
+              const testRx = Math.cos(sampleAhead.heading) * targetLateralOffsetRef.current;
+              const testRz = -Math.sin(sampleAhead.heading) * targetLateralOffsetRef.current;
+              if (
+                !isPoseClearOfRacksAndWalls(
+                  sampleAhead.x + testRx,
+                  sampleAhead.z + testRz,
+                  sampleAhead.heading,
+                  originWorldX,
+                  originWorldZ,
+                  cellSize
+                )
+              ) {
+                targetLateralOffsetRef.current = 0;
+              }
+            }
             if (stateRef.current === 'SPEED_UP') {
               transitionClip('walk', { fadeSec: 0.3, once: false });
               speedNormRef.current = Math.min(1, speedNormRef.current + simDelta / 0.4);
@@ -1639,13 +1802,40 @@ function QuaterniusWorkerInner({
     basePosRef.current[2] = baseZ;
     groundSpeedRef.current = groundSpeed;
 
-    // Smooth lateral sidestep easing + apply final world transform & rotation
-    lateralOffsetRef.current +=
-      (targetLateralOffsetRef.current - lateralOffsetRef.current) *
-      (1 - Math.exp(-7 * Math.max(1, activeSpeedMult) * clampedDelta));
+    // Smooth lateral sidestep easing + verify final world pose never enters rack corners OR another worker
+    const prevLat = lateralOffsetRef.current;
+    const nextLat =
+      prevLat +
+      (targetLateralOffsetRef.current - prevLat) *
+        (1 - Math.exp(-9 * Math.max(1, activeSpeedMult) * clampedDelta));
     const finalHeading = angleRef.current;
-    const finalX = baseX + Math.cos(finalHeading) * lateralOffsetRef.current;
-    const finalZ = baseZ - Math.sin(finalHeading) * lateralOffsetRef.current;
+    const rightX = Math.cos(finalHeading);
+    const rightZ = -Math.sin(finalHeading);
+    const candX = baseX + rightX * nextLat;
+    const candZ = baseZ + rightZ * nextLat;
+    const currX = baseX + rightX * prevLat;
+    const currZ = baseZ + rightZ * prevLat;
+
+    let chosenLat = nextLat;
+    if (
+      Math.abs(nextLat) > 0.01 &&
+      !isPoseClearOfRacksAndWalls(candX, candZ, finalHeading, originWorldX, originWorldZ, cellSize)
+    ) {
+      chosenLat = 0;
+      targetLateralOffsetRef.current = 0;
+    } else if (
+      stateRef.current !== 'DOCK_IDLE' &&
+      !isPoseClearOfOtherWorkers(candX, candZ, otherPickersRef?.current, workerId, 1.08)
+    ) {
+      const currDistSq = minOtherWorkerDistanceSq(currX, currZ, otherPickersRef?.current, workerId);
+      const candDistSq = minOtherWorkerDistanceSq(candX, candZ, otherPickersRef?.current, workerId);
+      if (candDistSq <= currDistSq + 0.001) {
+        chosenLat = prevLat;
+      }
+    }
+    lateralOffsetRef.current = chosenLat;
+    const finalX = baseX + rightX * chosenLat;
+    const finalZ = baseZ + rightZ * chosenLat;
 
     if (rootGroupRef.current) {
       rootGroupRef.current.position.set(finalX, 0, finalZ);
@@ -1728,9 +1918,8 @@ function QuaterniusWorkerInner({
         sp2.quaternion.copy(
           tmpQuatParentInv.current.multiply(tmpQuatTilt.current).multiply(tmpQuatWorld.current)
         );
+        sp2.updateMatrixWorld(true);
       }
-
-      rootGroupRef.current.updateMatrixWorld(true);
 
       tmpLeftTarget.current.set(0.21, CART_HANDLE_Y, CART_HANDLE_Z);
       tmpRightTarget.current.set(-0.21, CART_HANDLE_Y, CART_HANDLE_Z);
@@ -1788,10 +1977,30 @@ function QuaterniusWorkerInner({
     }
 
     // =========================================================
-    // 4. PUBLISH TRANSFORM FOR CAMERA (FollowerCameraRig runs at priority 0)
+    // 4. PUBLISH TRANSFORM FOR CAMERA & QA TELEMETRY (?debug=1)
     // =========================================================
+    if (
+      typeof window !== 'undefined' &&
+      window.location.search.includes('debug=1') &&
+      rootGroupRef.current
+    ) {
+      if (!window.__qaWorkers) window.__qaWorkers = {};
+      window.__qaWorkers[workerId] = {
+        workerId,
+        x: rootGroupRef.current.position.x,
+        z: rootGroupRef.current.position.z,
+        yaw: rootGroupRef.current.rotation.y,
+        state: stateRef.current,
+        segIdx: segmentIdxRef.current,
+        dist: distRef.current,
+        groundSpeed,
+        ik: ikBlendRef.current,
+        lat: lateralOffsetRef.current,
+        slotTarget: currentSeg?.targetSlot?.slotId ?? null,
+      };
+    }
+
     if (isFpvActive && fpvStateRef && rootGroupRef.current) {
-      rootGroupRef.current.updateMatrixWorld(true);
       const yaw = rootGroupRef.current.rotation.y;
       const fwdX = Math.sin(yaw);
       const fwdZ = Math.cos(yaw);
@@ -1800,6 +2009,11 @@ function QuaterniusWorkerInner({
 
       let eyePos = [px + fwdX * 0.28, 1.56, pz + fwdZ * 0.28];
       if (neckBone) {
+        if (ikBlendRef.current <= 0.01) {
+          rootGroupRef.current.updateMatrixWorld(true);
+        } else {
+          neckBone.updateMatrixWorld(true);
+        }
         neckBone.getWorldPosition(tmpNeckPosRef.current);
         eyePos = [
           tmpNeckPosRef.current.x + fwdX * 0.28,
@@ -1830,10 +2044,10 @@ function QuaterniusWorkerInner({
       position={gridToWorld(dockCoord.x, dockCoord.y, 0)}
       raycast={NO_RAYCAST}
     >
-      {/* Floating Congestion Yielding Badge */}
+      {/* Floating Congestion Yielding Badge (fixed compact screen-space size so close-up cameras stay unobstructed) */}
       {isYieldingBadge && (
-        <Html position={[0, 2.2, 0]} center distanceFactor={14} zIndexRange={[10, 1]} style={{ pointerEvents: 'none' }}>
-          <div className="bg-amber-500 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] tracking-wide shadow-xl uppercase animate-bounce whitespace-nowrap">
+        <Html position={[0, 2.15, 0]} center zIndexRange={[10, 1]} style={{ pointerEvents: 'none' }}>
+          <div className="bg-amber-500/95 text-slate-950 font-black px-2 py-0.5 rounded text-[10px] tracking-wide shadow-md uppercase whitespace-nowrap border border-amber-300">
             ⚠️ AISLE CONGESTION - YIELDING
           </div>
         </Html>
@@ -1849,22 +2063,10 @@ function QuaterniusWorkerInner({
         <primitive object={clonedScene} />
       </group>
 
-      {/* 2. INDUSTRIAL AGV PICKING CART IN FRONT OF WORKER (deck starts Z=+0.62m so feet clear cleanly) */}
+      {/* 2. INDUSTRIAL AGV PICKING CART IN FRONT OF WORKER (1 merged draw call for deck + wheels + handle) */}
       <group position={[0, 0, CART_CENTER_Z]} raycast={NO_RAYCAST}>
-        {/* Cart Base Chassis */}
-        <mesh position={[0, 0.24, 0]} castShadow receiveShadow raycast={NO_RAYCAST}>
-          <boxGeometry args={[0.9, 0.2, CART_CHASSIS_DEPTH]} />
-          <meshStandardMaterial color="#0284c7" metalness={0.72} roughness={0.28} />
-        </mesh>
-
-        {/* Merged 4 Wheels (1 draw call) */}
-        <mesh geometry={wheelsGeo} raycast={NO_RAYCAST}>
-          <meshStandardMaterial color="#0f172a" roughness={0.78} metalness={0.18} />
-        </mesh>
-
-        {/* Merged Slanted Handlebar Frame + 1.02m Grip Push-Bar (1 draw call) */}
-        <mesh geometry={handleGeo} raycast={NO_RAYCAST}>
-          <meshStandardMaterial color="#1e293b" metalness={0.75} roughness={0.32} />
+        <mesh geometry={cartFrameGeo} receiveShadow raycast={NO_RAYCAST}>
+          <meshStandardMaterial vertexColors metalness={0.55} roughness={0.42} />
         </mesh>
 
         {/* Digital Pick Tablet mounted cleanly forward of handle grip */}
@@ -1884,7 +2086,7 @@ function QuaterniusWorkerInner({
         </mesh>
 
         {/* Flashing Safety Beacon on front-right deck corner */}
-        <group position={[0.36, 0.4, 0.31]} ref={beaconRef} raycast={NO_RAYCAST}>
+        <group position={[0.36, 0.4, 0.25]} ref={beaconRef} raycast={NO_RAYCAST}>
           <mesh raycast={NO_RAYCAST}>
             <cylinderGeometry args={[0.038, 0.038, 0.09, 12]} />
             <meshStandardMaterial
@@ -1901,7 +2103,7 @@ function QuaterniusWorkerInner({
         {/* Instanced Carried Corrugated Boxes (1 draw call total) */}
         <instancedMesh
           ref={carriedBoxesRef}
-          position={[0, 0.36, 0.08]}
+          position={[0, 0.36, 0.02]}
           args={[boxGeo, boxMat, 8]}
           frustumCulled={false}
           raycast={NO_RAYCAST}
